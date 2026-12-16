@@ -26,6 +26,8 @@ jobs:
           make -C libsyscalls
           make -C libndls
           make -C tools/genzehn
+          make -C thirdparty/nspire-io lib
+          cp thirdparty/nspire-io/lib/libnspireio.a lib/
 
       - name: Compile cg_emu.tns
         run: |
