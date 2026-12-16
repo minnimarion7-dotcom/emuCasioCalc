@@ -201,7 +201,6 @@ bool platform_poll(bool *down) {
     return true;
 }
 
-Use code with caution.
 int platform_wait_key_timeout(uint32_t ms) {
 uint32_t start = SDL_GetTicks();
 bool down[DOWN_SZ];
