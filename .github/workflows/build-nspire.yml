@@ -22,7 +22,12 @@ jobs:
           mkdir -p /tmp/Ndless/ndless-sdk/toolchain/install/bin
           ln -sf /usr/bin/arm-none-eabi-* /tmp/Ndless/ndless-sdk/toolchain/install/bin/
           export PATH="/tmp/Ndless/ndless-sdk/bin:/tmp/Ndless/ndless-sdk/toolchain/install/bin:$PATH"
-          cd /tmp/Ndless/ndless-sdk && make -k || true
+          cd /tmp/Ndless/ndless-sdk
+          make -C libsyscalls
+          make -C libndls
+          make -C tools/genzehn
+          make -C tools/make-prg
+          cp tools/genzehn/genzehn tools/make-prg/make-prg /tmp/Ndless/ndless-sdk/bin/
 
       - name: Compile cg_emu.tns
         run: |
@@ -31,7 +36,7 @@ jobs:
           sed -i 's/st_mtime/st_mtim.tv_sec/g' src/engine/os/syscalls_bfile.c
           CFLAGS="-O2 -Wall -Wextra -Wno-format -Wno-format-truncation -std=gnu11 -include /tmp/Ndless/ndless-sdk/include/keys.h -Isrc/engine -Isrc/engine/os -Isrc/views -Isrc/utils -DEMU_VERSION=\"1.0-nspire\""
           SRCS="src/nspire_main.c src/utils/g3a.c src/utils/keys.c src/engine/cpu.c src/engine/mem.c src/engine/sh7305.c src/engine/audio.c src/engine/r61524.c src/engine/t6k11.c src/engine/emu.c src/engine/os/syscalls.c src/engine/os/syscalls_text.c src/engine/os/syscalls_keys.c src/engine/os/syscalls_mcs.c src/engine/os/syscalls_bfile.c src/engine/os/syscalls_dialogs.c src/engine/os/syscalls_draw.c src/engine/os/syscalls_status.c src/engine/os/syscalls_time.c src/engine/os/syscalls_fx.c src/engine/os/sh3_keys.c src/engine/os/messages.c src/engine/os/syscalls_system.c src/engine/os/font_data.c src/engine/os/display.c src/engine/os/casio_font.c"
-          nspire-gcc -zehn $CFLAGS $SRCS -o cg_emu.elf -lSDL -lm
+          nspire-gcc $CFLAGS $SRCS -o cg_emu.elf -L/tmp/Ndless/ndless-sdk/lib -lSDL -lndls -lm
           genzehn --input cg_emu.elf --output cg_emu.tns.zehn --name "cg_emu" --uses-lcd-blit true
           make-prg cg_emu.tns.zehn cg_emu.tns
 
