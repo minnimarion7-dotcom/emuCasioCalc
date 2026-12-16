@@ -26,8 +26,6 @@ jobs:
           make -C libsyscalls
           make -C libndls
           make -C tools/genzehn
-          make -C tools/make-prg
-          cp tools/genzehn/genzehn tools/make-prg/make-prg /tmp/Ndless/ndless-sdk/bin/
 
       - name: Compile cg_emu.tns
         run: |
