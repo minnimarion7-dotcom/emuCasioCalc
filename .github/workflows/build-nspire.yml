@@ -14,8 +14,10 @@ jobs:
           sudo apt-get install -y build-essential git wget curl libgmp-dev libmpfr-dev libmpc-dev zlib1g-dev libboost-program-options-dev texinfo python3-dev
 
       - name: Build Ndless SDK
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          git clone --recursive https://github.com /tmp/Ndless
+          gh repo clone ndless-nspire/Ndless /tmp/Ndless -- --recursive
           cd /tmp/Ndless/ndless-sdk/toolchain && ./build_toolchain.sh
           cd /tmp/Ndless/ndless-sdk && make
 
