@@ -55,6 +55,8 @@ jobs:
           export PATH="$SDK_DIR/bin:$SDK_DIR/toolchain/install/bin:$PATH"
 
           sed -i 's/\bst_mtime\b/st_mtim.tv_sec/g' src/engine/os/syscalls_bfile.c
+          sed -i 's/32 \* 1024 \* 1024/4 * 1024 * 1024/g; s/16 \* 1024 \* 1024/4 * 1024 * 1024/g' src/engine/*.c src/engine/*.h src/utils/*.c src/utils/*.h
+          sed -i 's/0x2000000/0x400000/g; s/0x1000000/0x400000/g; s/1u\? << 25/4 * 1024 * 1024/g; s/1u\? << 24/4 * 1024 * 1024/g' src/engine/*.c src/engine/*.h src/utils/*.c src/utils/*.h
 
           mkdir -p /tmp/sdl_shim/SDL
           printf '#pragma once\n#include <libndls.h>\n#include <stdint.h>\n#include <stdlib.h>\n#define SDL_INIT_VIDEO 1\n#define SDL_SWSURFACE 0\n#define SDL_MUSTLOCK(s) 0\n#define SDL_LockSurface(s) ((void)0)\n#define SDL_UnlockSurface(s) ((void)0)\ntypedef struct { void *pixels; } SDL_Surface;\nSDL_Surface _s_surf __attribute__((weak));\nuint32_t _s_ticks __attribute__((weak));\nstatic inline int SDL_Init(uint32_t f) { (void)f; lcd_init(SCR_320x240_565); return 0; }\nstatic inline SDL_Surface *SDL_SetVideoMode(int w, int h, int b, uint32_t f) { size_t n = (size_t)w * (size_t)h; (void)b; (void)f; if (n < 320 * 240) n = 320 * 240; free(_s_surf.pixels); _s_surf.pixels = calloc(n, 2); return _s_surf.pixels ? &_s_surf : NULL; }\nstatic inline void SDL_Flip(SDL_Surface *s) { if (s && s->pixels) lcd_blit(s->pixels, SCR_320x240_565); }\nstatic inline void SDL_Quit(void) { free(_s_surf.pixels); _s_surf.pixels = NULL; lcd_init(SCR_TYPE_INVALID); }\nstatic inline void SDL_Delay(uint32_t ms) { msleep(ms); _s_ticks += ms; }\nstatic inline uint32_t SDL_GetTicks(void) { _s_ticks += 5; return _s_ticks; }\n' > /tmp/sdl_shim/SDL/SDL.h
