@@ -202,7 +202,6 @@ bool platform_poll(bool *down) {
     if (isKeyPressed(KEY_NSPIRE_J)) set_key_name(down, "DIV");
     if (isKeyPressed(KEY_NSPIRE_K)) set_key_name(down, "LPAR");
     if (isKeyPressed(KEY_NSPIRE_L)) set_key_name(down, "RPAR");
-Use code with caution.
 if (isKeyPressed(KEY_NSPIRE_M)) set_key_name(down, "COMMA");
 if (isKeyPressed(KEY_NSPIRE_N)) set_key_name(down, "SQUARE");
 if (isKeyPressed(KEY_NSPIRE_O)) set_key_name(down, "POWER");
