@@ -118,20 +118,24 @@ static void fill_rect(int x, int y, int w, int h, uint16_t color) {
 
 void platform_present(const uint16_t *fb, int w, int h) {
     if (!screen || !fb) return;
-    if (SDL_MUSTLOCK(screen)) SDL_LockSurface(screen);
+    static int sx[320], sy[240], last_w = 0, last_h = 0;
+    if (w != last_w || h != last_h) {
+        for (int x = 0; x < 320; x++) sx[x] = (x * w) / 320;
+        for (int y = 0; y < 240; y++) sy[y] = (y * h) / 240;
+        last_w = w;
+        last_h = h;
+    }
     uint16_t *dst = (uint16_t *)screen->pixels;
     for (int y = 0; y < 240; y++) {
-        int sy = (y * h) / 240;
-        if (sy >= h) sy = h - 1;
-        const uint16_t *src_row = fb + sy * w;
+        const uint16_t *src_row = fb + sy[y] * w;
         uint16_t *dst_row = dst + y * 320;
-        for (int x = 0; x < 320; x++) {
-            int sx = (x * w) / 320;
-            if (sx >= w) sx = w - 1;
-            dst_row[x] = src_row[sx];
+        for (int x = 0; x < 320; x += 4) {
+            dst_row[x]     = src_row[sx[x]];
+            dst_row[x + 1] = src_row[sx[x + 1]];
+            dst_row[x + 2] = src_row[sx[x + 2]];
+            dst_row[x + 3] = src_row[sx[x + 3]];
         }
     }
-    if (SDL_MUSTLOCK(screen)) SDL_UnlockSurface(screen);
     SDL_Flip(screen);
 }
 
@@ -197,10 +201,11 @@ bool platform_poll(bool *down) {
     return true;
 }
 
+Use code with caution.
 int platform_wait_key_timeout(uint32_t ms) {
-    uint32_t start = SDL_GetTicks();
-    bool down[DOWN_SZ];
-    while (SDL_GetTicks() - start < ms) {
+uint32_t start = SDL_GetTicks();
+bool down[DOWN_SZ];
+while (SDL_GetTicks() - start < ms) {
 if (!platform_poll(down)) return -1;
 for (int i = 0; i < KEY_COUNT; i++) {
 if (down[i]) {
@@ -352,12 +357,16 @@ return 1;
 }
 emu_start(&emu);
 bool down[DOWN_SZ] = {0};
+int frame_skip = 0;
 while (emu.cpu.state == CPU_RUNNING) {
 uint32_t hz = sh7305_iphi_hz(&emu.hw);
-emu_run(&emu, (uint64_t)hz / 1000 * SLICE_MS);
+emu_run(&emu, ((uint64_t)hz / 2500) * SLICE_MS);
+if ((frame_skip & 1) == 0) {
 if (!platform_poll(down)) break;
 emu_update_keys(&emu, down);
 emu_present(&emu);
+}
+frame_skip++;
 }
 int final_state = emu.cpu.state;
 char err_msg[ERR_MSG_SZ] = {0};
