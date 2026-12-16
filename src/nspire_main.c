@@ -196,11 +196,14 @@ void platform_set_status_area_shown(bool shown) { (void)shown; }
 void platform_set_language(int lang) { g_lang = lang; }
 int platform_language(void) { return g_lang; }
 void platform_flash(const char *msg) { (void)msg; }
+
 bool platform_save_bmp(const char *path, const uint16_t *pixels, int w, int h) {
-(void)path; (void)pixels; (void)w; (void)h; return false;
+(void)path; (void)pixels; (void)w; (void)h;
+return false;
 }
 bool platform_save_image(const char *path, const uint16_t *pixels, int w, int h, int scale) {
-(void)path; (void)pixels; (void)w; (void)h; (void)scale; return false;
+(void)path; (void)pixels; (void)w; (void)h; (void)scale;
+return false;
 }
 uint64_t platform_ticks_ms(void) { return (uint64_t)SDL_GetTicks(); }
 void platform_delay_ms(uint32_t ms) { SDL_Delay(ms); }
