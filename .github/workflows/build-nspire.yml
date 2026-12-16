@@ -59,7 +59,7 @@ jobs:
           mkdir -p /tmp/sdl_shim/SDL
           printf '#pragma once\n#include <libndls.h>\n#include <stdint.h>\n#include <stdlib.h>\n#define SDL_INIT_VIDEO 1\n#define SDL_SWSURFACE 0\n#define SDL_MUSTLOCK(s) 0\n#define SDL_LockSurface(s) ((void)0)\n#define SDL_UnlockSurface(s) ((void)0)\ntypedef struct { void *pixels; } SDL_Surface;\nSDL_Surface _s_surf __attribute__((weak));\nuint32_t _s_ticks __attribute__((weak));\nstatic inline int SDL_Init(uint32_t f) { (void)f; lcd_init(SCR_320x240_565); return 0; }\nstatic inline SDL_Surface *SDL_SetVideoMode(int w, int h, int b, uint32_t f) { size_t n = (size_t)w * (size_t)h; (void)b; (void)f; if (n < 320 * 240) n = 320 * 240; free(_s_surf.pixels); _s_surf.pixels = calloc(n, 2); return _s_surf.pixels ? &_s_surf : NULL; }\nstatic inline void SDL_Flip(SDL_Surface *s) { if (s && s->pixels) lcd_blit(s->pixels, SCR_320x240_565); }\nstatic inline void SDL_Quit(void) { free(_s_surf.pixels); _s_surf.pixels = NULL; lcd_init(SCR_TYPE_INVALID); }\nstatic inline void SDL_Delay(uint32_t ms) { msleep(ms); _s_ticks += ms; }\nstatic inline uint32_t SDL_GetTicks(void) { _s_ticks += 5; return _s_ticks; }\n' > /tmp/sdl_shim/SDL/SDL.h
 
-          printf '#include <sys/stat.h>\nint mkdir(const char *p, mode_t m) { (void)p; (void)m; return 0; }\nint rmdir(const char *p) { (void)p; return 0; }\nvoid _fini(void) {}\n' > /tmp/ndless_glue.c
+          printf 'void _fini(void) {}\n' > /tmp/ndless_glue.c
 
           CFLAGS=(-O2 -Wall -Wextra -Wno-format -Wno-format-truncation -std=gnu11
                   -include "$SDK_DIR/include/keys.h"
