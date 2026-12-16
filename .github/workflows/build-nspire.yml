@@ -1,3 +1,28 @@
+name: Build TI-Nspire CX II
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install dependencies and build Ndless SDK
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential git python3 python3-dev libgmp-dev libmpfr-dev libmpc-dev zlib1g-dev libboost-program-options-dev texinfo wget curl
+          git clone --recursive https://github.com /tmp/Ndless
+          cd /tmp/Ndless/ndless-sdk/toolchain
+          ./build_toolchain.sh
+          export PATH="/tmp/Ndless/ndless-sdk/bin:/tmp/Ndless/ndless-sdk/toolchain/install/bin:$PATH"
+          cd /tmp/Ndless/ndless-sdk
+          make
+
       - name: Build cg_emu.tns directly
         run: |
           export PATH="/tmp/Ndless/ndless-sdk/bin:/tmp/Ndless/ndless-sdk/toolchain/install/bin:$PATH"
@@ -7,3 +32,9 @@
           nspire-gcc $CFLAGS $SRCS -o cg_emu.elf -lSDL -lm
           genzehn --input cg_emu.elf --output cg_emu.tns.zehn --name "cg_emu" --uses-lcd-blit true
           make-prg cg_emu.tns.zehn cg_emu.tns
+
+      - name: Upload cg_emu.tns artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: cg_emu-nspire
+          path: cg_emu.tns
