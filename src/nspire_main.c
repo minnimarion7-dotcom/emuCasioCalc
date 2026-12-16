@@ -88,7 +88,7 @@ static void draw_str(int x, int y, const char *s, uint16_t fg) {
         for (int row = 0; row < 8 && y + row < 240; row++) {
             uint8_t bits = g[row];
             for (int col = 0; col < 8; col++) {
-                if (bits & (0x80 >> col))
+                if (bits & (1 << col))
                     dst[(y + row) * 320 + (x + col)] = fg;
             }
         }
@@ -141,7 +141,7 @@ bool platform_poll(bool *down) {
     if (isKeyPressed(KEY_NSPIRE_VAR)) set_key_name(down, "VARS");
     if (isKeyPressed(KEY_NSPIRE_DOC)) set_key_name(down, "OPTN");
     if (isKeyPressed(KEY_NSPIRE_DEL)) set_key_name(down, "DEL");
-    if (isKeyPressed(KEY_NSPIRE_CLEAR)) set_key_name(down, "AC");
+    if (isKeyPressed(KEY_NSPIRE_TAB)) set_key_name(down, "AC");
 
     if (isKeyPressed(KEY_NSPIRE_UP)) set_key_name(down, "UP");
     if (isKeyPressed(KEY_NSPIRE_DOWN)) set_key_name(down, "DOWN");
@@ -202,6 +202,7 @@ int platform_wait_key_timeout(uint32_t ms) {
     return -2;
 }
 
+Use code with caution.
 int platform_wait_key(void) {
 bool down[256];
 for (;;) {
@@ -298,31 +299,35 @@ SDL_Delay(20);
 int main(int argc, char **argv) {
 if (SDL_Init(SDL_INIT_VIDEO) < 0) return 1;
 screen = SDL_SetVideoMode(320, 240, 16, SDL_SWSURFACE);
-if (!screen) { SDL_Quit(); return 1; }
+if (!screen) {
+SDL_Quit();
+return 1;
+}
 mkdir("/documents/casio", 0755);
 mkdir("/documents/casio/storage", 0755);
 char g3a_path[512] = {0};
 if (argc > 1 && argv[1]) {
 snprintf(g3a_path, sizeof(g3a_path), "%s", argv[1]);
 } else if (!pick_g3a_file(g3a_path, sizeof(g3a_path))) {
-if (!isKeyPressed(KEY_NSPIRE_ON) && !isKeyPressed(KEY_NSPIRE_ESC)) {
+bool canceled = isKeyPressed(KEY_NSPIRE_ON) || isKeyPressed(KEY_NSPIRE_ESC);
+SDL_Quit();
+if (!canceled) {
 show_msgbox("emuCasioCalc", "Place .g3a.tns files in /documents/casio/ and reopen!");
 }
-SDL_Quit();
 return 0;
 }
 static G3aFile file;
 static Emu emu;
 if (!g3a_read(g3a_path, &file)) {
-show_msgbox("Error", "Failed to read .g3a file.");
 SDL_Quit();
+show_msgbox("Error", "Failed to read .g3a file.");
 return 1;
 }
 memset(&emu, 0, sizeof(emu));
 if (!emu_init(&emu, MODEL_CG50)) {
-show_msgbox("Error", "Out of RAM initializing emulator.");
 g3a_close(&file);
 SDL_Quit();
+show_msgbox("Error", "Out of RAM initializing emulator.");
 return 1;
 }
 emu.data_dir = "/documents/casio/storage";
@@ -330,13 +335,12 @@ emu.battery_cv = g_battery;
 emu.language = g_lang;
 display_set_font_style(g_font);
 if (!g3a_map(&emu, &file)) {
-show_msgbox("Error", "Failed to map .g3a into memory.");
 emu_free(&emu);
 g3a_close(&file);
 SDL_Quit();
+show_msgbox("Error", "Failed to map .g3a into memory.");
 return 1;
 }
-g3a_close(&file);
 emu_start(&emu);
 bool down[256] = {0};
 while (emu.cpu.state == CPU_RUNNING) {
@@ -346,12 +350,16 @@ if (!platform_poll(down)) break;
 emu_update_keys(&emu, down);
 emu_present(&emu);
 }
-if (emu.cpu.state == CPU_ERROR) {
-char msg[256];
-snprintf(msg, sizeof(msg), "CPU Error: %s\nPC: %08lX", emu.cpu.error, (unsigned long)emu.cpu.pc);
-show_msgbox("Add-in Stopped", msg);
+int final_state = emu.cpu.state;
+char err_msg[256] = {0};
+if (final_state == CPU_ERROR) {
+snprintf(err_msg, sizeof(err_msg), "CPU Error: %s\nPC: %08lX", emu.cpu.error, (unsigned long)emu.cpu.pc);
 }
 emu_free(&emu);
+g3a_close(&file);
 SDL_Quit();
+if (final_state == CPU_ERROR) {
+show_msgbox("Add-in Stopped", err_msg);
+}
 return 0;
 }
