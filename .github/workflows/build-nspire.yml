@@ -8,20 +8,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install dependencies
+      - name: Install ARM GCC & Ndless dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential git wget curl bison flex libgmp-dev libmpfr-dev libmpc-dev zlib1g-dev libboost-program-options-dev texinfo python3-dev
+          sudo apt-get install -y build-essential git gcc-arm-none-eabi libnewlib-arm-none-eabi libstdc++-arm-none-eabi-newlib zlib1g-dev libboost-program-options-dev python3-dev
 
-      - name: Build Ndless SDK
+      - name: Build Ndless SDK tools (using prebuilt ARM GCC)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          CFLAGS: "-O2 -Wno-error"
-          CXXFLAGS: "-O2 -Wno-error"
         run: |
           gh repo clone ndless-nspire/Ndless /tmp/Ndless -- --recursive
-          sed -i 's|ftp.gnu.org/gnu|mirrors.kernel.org/gnu|g' /tmp/Ndless/ndless-sdk/toolchain/build_toolchain.sh
-          cd /tmp/Ndless/ndless-sdk/toolchain && ./build_toolchain.sh
+          mkdir -p /tmp/Ndless/ndless-sdk/toolchain/install/bin
+          ln -s /usr/bin/arm-none-eabi-* /tmp/Ndless/ndless-sdk/toolchain/install/bin/
+          export PATH="/tmp/Ndless/ndless-sdk/bin:/tmp/Ndless/ndless-sdk/toolchain/install/bin:$PATH"
           cd /tmp/Ndless/ndless-sdk && make
 
       - name: Compile cg_emu.tns
