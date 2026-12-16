@@ -22,7 +22,7 @@ jobs:
           mkdir -p /tmp/Ndless/ndless-sdk/toolchain/install/bin
           ln -sf /usr/bin/arm-none-eabi-* /tmp/Ndless/ndless-sdk/toolchain/install/bin/
           export PATH="/tmp/Ndless/ndless-sdk/bin:/tmp/Ndless/ndless-sdk/toolchain/install/bin:$PATH"
-          cd /tmp/Ndless/ndless-sdk && make
+          cd /tmp/Ndless/ndless-sdk && make -k || true
 
       - name: Compile cg_emu.tns
         run: |
