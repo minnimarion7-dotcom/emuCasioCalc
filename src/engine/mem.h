@@ -20,7 +20,7 @@
  * refills. P4 (0xE0000000 and up) holds on-chip RAMs and control registers.
  */
 #define ROM_PHYS      0x00000000u
-#define ROM_SIZE      0x02000000u
+#define ROM_SIZE      0x00800000u
 #define LCD_PHYS      0x14000000u
 
 #define P1(phys)      ((phys) | 0x80000000u)
@@ -45,7 +45,7 @@
 #define LCD_HEIGHT    216
 #define VRAM_SIZE     (LCD_WIDTH * LCD_HEIGHT * 2)
 
-#define PAGE_SHIFT    12
+#define PAGE_SHIFT    14
 #define PAGE_SIZE     (1u << PAGE_SHIFT)
 #define PAGE_COUNT    (1u << (32 - PAGE_SHIFT))
 
