@@ -219,6 +219,7 @@ bool platform_poll(bool *down) {
     if (isKeyPressed(KEY_NSPIRE_TAB)) set_key_name(down, "AC");
     if (isKeyPressed(KEY_NSPIRE_UP)) set_key_name(down, "UP");
     if (isKeyPressed(KEY_NSPIRE_DOWN)) set_key_name(down, "DOWN");
+Use code with caution.
 if (isKeyPressed(KEY_NSPIRE_LEFT)) set_key_name(down, "LEFT");
 if (isKeyPressed(KEY_NSPIRE_RIGHT)) set_key_name(down, "RIGHT");
 if (isKeyPressed(KEY_NSPIRE_A)) set_key_name(down, "F1");
@@ -345,7 +346,7 @@ return true;
 if (SDL_MUSTLOCK(screen)) SDL_LockSurface(screen);
 fill_rect(0, 0, 320, 240, 0x1082);
 fill_rect(0, 0, 320, 22, 0x2A69);
-draw_str(8, 7, "emuCasioCalc - Select Add-in", 0xFFFF);
+draw_str(8, 7, "emuCasioCalc by ianthesussy", 0xFFFF);
 for (int i = 0; i < visible && scroll + i < count; i++) {
 int idx = scroll + i;
 int y = 30 + i * 17;
@@ -357,7 +358,7 @@ draw_str(12, y + 1, names[idx], 0xDEFB);
 }
 }
 fill_rect(0, 222, 320, 18, 0x0841);
-draw_str(8, 227, "Up/Down: Move  Enter: Run  Esc: Quit", 0xBDF7);
+draw_str(8, 227, "Up/Down: Move  Enter: Run  Menu: Pause", 0xBDF7);
 if (SDL_MUSTLOCK(screen)) SDL_UnlockSurface(screen);
 SDL_Flip(screen);
 SDL_Delay(20);
@@ -413,10 +414,10 @@ bool down[DOWN_SZ] = {0};
 int frame_skip = 0;
 while (emu.cpu.state == CPU_RUNNING) {
 uint32_t hz = sh7305_iphi_hz(&emu.hw);
-emu_run(&emu, ((uint64_t)hz / 1000) * SLICE_MS);
-if ((frame_skip % 3) == 0) {
+emu_run(&emu, ((uint64_t)hz / 4000) * SLICE_MS);
 if (!platform_poll(down)) break;
 emu_update_keys(&emu, down);
+if ((frame_skip & 1) == 0) {
 emu_present(&emu);
 }
 frame_skip++;
