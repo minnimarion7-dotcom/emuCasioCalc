@@ -1,3 +1,4 @@
+#include "/tmp/Ndless/ndless-sdk/include/keys.h"
 #include <libndls.h>
 #include <SDL/SDL.h>
 #include <dirent.h>
@@ -12,7 +13,7 @@
 #include "display.h"
 #include "emu.h"
 #include "g3a.h"
-#include "casio_keys.h"
+#include "keys.h"
 #include "platform.h"
 
 #define SLICE_MS 15
@@ -203,7 +204,7 @@ int platform_wait_key_timeout(uint32_t ms) {
 }
 
 int platform_wait_key(void) {
-    bool down[256];
+bool down[256];
 for (;;) {
 if (!platform_poll(down)) return -1;
 for (int i = 0; i < KEY_COUNT; i++) {
