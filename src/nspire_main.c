@@ -33,6 +33,7 @@ static SDL_Surface *screen = NULL;
 static int g_lang = LANG_EN;
 static int g_battery = BATTERY_CENTIVOLTS;
 static int g_font = FONT_STYLE_CLASSIC;
+static uint64_t g_emu_ms = 0;
 
 static const uint8_t FONT8X8[FONT_CHARS][FONT_ROWS] = {
     {0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00},{0x18,0x3C,0x3C,0x18,0x18,0x00,0x18,0x00},
@@ -118,6 +119,17 @@ static void fill_rect(int x, int y, int w, int h, uint16_t color) {
 
 void platform_present(const uint16_t *fb, int w, int h) {
     if (!screen || !fb) return;
+    static uint32_t last_hash = 0;
+    uint32_t hash = 2166136261u;
+    const uint32_t *fb32 = (const uint32_t *)fb;
+    int words = (w * h) >> 1;
+    for (int i = 0; i < words; i += 16) {
+        hash = (hash ^ fb32[i]) * 16777619u;
+    }
+    if (hash == last_hash) return;
+    last_hash = hash;
+
+    if (SDL_MUSTLOCK(screen)) SDL_LockSurface(screen);
     static int sx[320], sy[240], last_w = 0, last_h = 0;
     if (w != last_w || h != last_h) {
         for (int x = 0; x < 320; x++) sx[x] = (x * w) / 320;
@@ -136,6 +148,7 @@ void platform_present(const uint16_t *fb, int w, int h) {
             dst_row[x + 3] = src_row[sx[x + 3]];
         }
     }
+    if (SDL_MUSTLOCK(screen)) SDL_UnlockSurface(screen);
     SDL_Flip(screen);
 }
 
@@ -189,18 +202,17 @@ bool platform_poll(bool *down) {
     if (isKeyPressed(KEY_NSPIRE_J)) set_key_name(down, "DIV");
     if (isKeyPressed(KEY_NSPIRE_K)) set_key_name(down, "LPAR");
     if (isKeyPressed(KEY_NSPIRE_L)) set_key_name(down, "RPAR");
-    if (isKeyPressed(KEY_NSPIRE_M)) set_key_name(down, "COMMA");
-    if (isKeyPressed(KEY_NSPIRE_N)) set_key_name(down, "SQUARE");
-    if (isKeyPressed(KEY_NSPIRE_O)) set_key_name(down, "POWER");
-    if (isKeyPressed(KEY_NSPIRE_P)) set_key_name(down, "LOG");
-    if (isKeyPressed(KEY_NSPIRE_Q)) set_key_name(down, "LN");
-    if (isKeyPressed(KEY_NSPIRE_R)) set_key_name(down, "SIN");
-    if (isKeyPressed(KEY_NSPIRE_S)) set_key_name(down, "COS");
-    if (isKeyPressed(KEY_NSPIRE_T)) set_key_name(down, "TAN");
-
-    return true;
+Use code with caution.
+if (isKeyPressed(KEY_NSPIRE_M)) set_key_name(down, "COMMA");
+if (isKeyPressed(KEY_NSPIRE_N)) set_key_name(down, "SQUARE");
+if (isKeyPressed(KEY_NSPIRE_O)) set_key_name(down, "POWER");
+if (isKeyPressed(KEY_NSPIRE_P)) set_key_name(down, "LOG");
+if (isKeyPressed(KEY_NSPIRE_Q)) set_key_name(down, "LN");
+if (isKeyPressed(KEY_NSPIRE_R)) set_key_name(down, "SIN");
+if (isKeyPressed(KEY_NSPIRE_S)) set_key_name(down, "COS");
+if (isKeyPressed(KEY_NSPIRE_T)) set_key_name(down, "TAN");
+return true;
 }
-
 int platform_wait_key_timeout(uint32_t ms) {
 uint32_t start = SDL_GetTicks();
 bool down[DOWN_SZ];
@@ -229,7 +241,7 @@ return i;
 SDL_Delay(15);
 }
 }
-void platform_clock(uint64_t emu_ms) { (void)emu_ms; }
+void platform_clock(uint64_t emu_ms) { g_emu_ms = emu_ms; }
 void platform_set_key_mode(bool shift, int alpha) { (void)shift; (void)alpha; }
 void platform_set_os_status(const char *msg) { (void)msg; }
 void platform_set_status_area_shown(bool shown) { (void)shown; }
@@ -244,7 +256,10 @@ bool platform_save_image(const char *path, const uint16_t *pixels, int w, int h,
 (void)path; (void)pixels; (void)w; (void)h; (void)scale;
 return false;
 }
-uint64_t platform_ticks_ms(void) { return (uint64_t)SDL_GetTicks(); }
+uint64_t platform_ticks_ms(void) {
+g_emu_ms += 4;
+return (g_emu_ms * 4) + ((uint64_t)SDL_GetTicks() * 4);
+}
 void platform_delay_ms(uint32_t ms) { SDL_Delay(ms); }
 static bool pick_g3a_file(char *out, size_t cap) {
 static char paths[MAX_GAMES][PATH_SZ];
