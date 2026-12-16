@@ -12,7 +12,7 @@
 #include "display.h"
 #include "emu.h"
 #include "g3a.h"
-#include "keys.h"
+#include "casio_keys.h"
 #include "platform.h"
 
 #define SLICE_MS 15
@@ -131,11 +131,11 @@ static void set_key_name(bool *down, const char *name) {
 
 bool platform_poll(bool *down) {
     memset(down, 0, 256);
-    if (isKeyPressed(KEY_NSPIRE_ON)) return false;
+    if (on_key_pressed()) return false;
 
     if (isKeyPressed(KEY_NSPIRE_ENTER) || isKeyPressed(KEY_NSPIRE_CLICK)) set_key_name(down, "EXE");
     if (isKeyPressed(KEY_NSPIRE_ESC)) set_key_name(down, "EXIT");
-    if (isKeyPressed(KEY_NSPIRE_MENU) || isKeyPressed(KEY_NSPIRE_HOME)) set_key_name(down, "MENU");
+    if (isKeyPressed(KEY_NSPIRE_MENU)) set_key_name(down, "MENU");
     if (isKeyPressed(KEY_NSPIRE_SHIFT)) set_key_name(down, "SHIFT");
     if (isKeyPressed(KEY_NSPIRE_CTRL)) set_key_name(down, "ALPHA");
     if (isKeyPressed(KEY_NSPIRE_VAR)) set_key_name(down, "VARS");
@@ -202,9 +202,8 @@ int platform_wait_key_timeout(uint32_t ms) {
     return -2;
 }
 
-Use code with caution.
 int platform_wait_key(void) {
-bool down[256];
+    bool down[256];
 for (;;) {
 if (!platform_poll(down)) return -1;
 for (int i = 0; i < KEY_COUNT; i++) {
@@ -259,7 +258,7 @@ return true;
 int sel = 0, scroll = 0;
 const int visible = 11;
 for (;;) {
-if (isKeyPressed(KEY_NSPIRE_ON) || isKeyPressed(KEY_NSPIRE_ESC)) return false;
+if (on_key_pressed() || isKeyPressed(KEY_NSPIRE_ESC)) return false;
 if (isKeyPressed(KEY_NSPIRE_UP) && sel > 0) {
 sel--;
 if (sel < scroll) scroll = sel;
@@ -309,7 +308,7 @@ char g3a_path[512] = {0};
 if (argc > 1 && argv[1]) {
 snprintf(g3a_path, sizeof(g3a_path), "%s", argv[1]);
 } else if (!pick_g3a_file(g3a_path, sizeof(g3a_path))) {
-bool canceled = isKeyPressed(KEY_NSPIRE_ON) || isKeyPressed(KEY_NSPIRE_ESC);
+bool canceled = on_key_pressed() || isKeyPressed(KEY_NSPIRE_ESC);
 SDL_Quit();
 if (!canceled) {
 show_msgbox("emuCasioCalc", "Place .g3a.tns files in /documents/casio/ and reopen!");
