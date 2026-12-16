@@ -18,8 +18,9 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           gh repo clone ndless-nspire/Ndless /tmp/Ndless -- --recursive
+          python3 -c 'p="/tmp/Ndless/ndless-sdk/libsyscalls/stdlib.cpp"; open(p,"w").write("#include <limits.h>\n#ifndef PATH_MAX\n#define PATH_MAX 4096\n#endif\n" + open(p).read())'
           mkdir -p /tmp/Ndless/ndless-sdk/toolchain/install/bin
-          ln -s /usr/bin/arm-none-eabi-* /tmp/Ndless/ndless-sdk/toolchain/install/bin/
+          ln -sf /usr/bin/arm-none-eabi-* /tmp/Ndless/ndless-sdk/toolchain/install/bin/
           export PATH="/tmp/Ndless/ndless-sdk/bin:/tmp/Ndless/ndless-sdk/toolchain/install/bin:$PATH"
           cd /tmp/Ndless/ndless-sdk && make
 
