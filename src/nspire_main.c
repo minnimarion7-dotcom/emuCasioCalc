@@ -16,7 +16,7 @@
 #include "keys.h"
 #include "platform.h"
 
-#define SLICE_MS 15
+#define SLICE_MS 16
 #define MAX_GAMES 64
 #define DOWN_SZ 256
 #define PATH_SZ 256
@@ -33,7 +33,7 @@ static SDL_Surface *screen = NULL;
 static int g_lang = LANG_EN;
 static int g_battery = BATTERY_CENTIVOLTS;
 static int g_font = FONT_STYLE_CLASSIC;
-static uint64_t g_emu_ms = 0;
+static uint32_t g_last_hash = 0;
 
 static const uint8_t FONT8X8[FONT_CHARS][FONT_ROWS] = {
     {0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00},{0x18,0x3C,0x3C,0x18,0x18,0x00,0x18,0x00},
@@ -117,17 +117,63 @@ static void fill_rect(int x, int y, int w, int h, uint16_t color) {
     }
 }
 
+static bool show_pause_menu(void) {
+    if (!screen) return true;
+    while (isKeyPressed(KEY_NSPIRE_MENU)) SDL_Delay(15);
+
+    int sel = 0;
+    for (;;) {
+        if (isKeyPressed(KEY_NSPIRE_UP) && sel > 0) {
+            sel = 0;
+            SDL_Delay(140);
+        }
+        if (isKeyPressed(KEY_NSPIRE_DOWN) && sel < 1) {
+            sel = 1;
+            SDL_Delay(140);
+        }
+        if (isKeyPressed(KEY_NSPIRE_ESC) || isKeyPressed(KEY_NSPIRE_MENU)) {
+            while (isKeyPressed(KEY_NSPIRE_ESC) || isKeyPressed(KEY_NSPIRE_MENU)) SDL_Delay(15);
+            g_last_hash = 0;
+            return false;
+        }
+        if (isKeyPressed(KEY_NSPIRE_ENTER) || isKeyPressed(KEY_NSPIRE_CLICK)) {
+            while (isKeyPressed(KEY_NSPIRE_ENTER) || isKeyPressed(KEY_NSPIRE_CLICK)) SDL_Delay(15);
+            g_last_hash = 0;
+            return sel == 1;
+        }
+
+        if (SDL_MUSTLOCK(screen)) SDL_LockSurface(screen);
+        fill_rect(58, 68, 204, 104, 0xFFFF);
+        fill_rect(60, 70, 200, 100, 0x1082);
+        fill_rect(60, 70, 200, 22, 0x2A69);
+        draw_str(108, 77, "GAME PAUSED", 0xFFFF);
+
+        if (sel == 0) {
+            fill_rect(72, 102, 176, 18, 0x04BF);
+            draw_str(116, 107, "Resume", 0xFFFF);
+            draw_str(92, 131, "Exit Emulator", 0xDEFB);
+        } else {
+            draw_str(116, 107, "Resume", 0xDEFB);
+            fill_rect(72, 126, 176, 18, 0xC800);
+            draw_str(92, 131, "Exit Emulator", 0xFFFF);
+        }
+        draw_str(74, 154, "Up/Dn: Move  Enter: OK", 0xBDF7);
+        if (SDL_MUSTLOCK(screen)) SDL_UnlockSurface(screen);
+        SDL_Flip(screen);
+        SDL_Delay(20);
+    }
+}
+
 void platform_present(const uint16_t *fb, int w, int h) {
     if (!screen || !fb) return;
-    static uint32_t last_hash = 0;
     uint32_t hash = 2166136261u;
     const uint32_t *fb32 = (const uint32_t *)fb;
     int words = (w * h) >> 1;
-    for (int i = 0; i < words; i += 16) {
+    for (int i = 0; i < words; i += 32) {
         hash = (hash ^ fb32[i]) * 16777619u;
     }
-    if (hash == last_hash) return;
-    last_hash = hash;
+    if (hash == g_last_hash) return;
+    g_last_hash = hash;
 
     if (SDL_MUSTLOCK(screen)) SDL_LockSurface(screen);
     static int sx[320], sy[240], last_w = 0, last_h = 0;
@@ -159,49 +205,47 @@ static void set_key_name(bool *down, const char *name) {
 
 bool platform_poll(bool *down) {
     memset(down, 0, DOWN_SZ);
-    if (on_key_pressed()) return false;
-
+    if (isKeyPressed(KEY_NSPIRE_MENU)) {
+        if (show_pause_menu()) return false;
+    }
     if (isKeyPressed(KEY_NSPIRE_ENTER) || isKeyPressed(KEY_NSPIRE_CLICK)) set_key_name(down, "EXE");
     if (isKeyPressed(KEY_NSPIRE_ESC)) set_key_name(down, "EXIT");
-    if (isKeyPressed(KEY_NSPIRE_MENU)) set_key_name(down, "MENU");
+    if (isKeyPressed(KEY_NSPIRE_SCRATCHPAD)) set_key_name(down, "MENU");
     if (isKeyPressed(KEY_NSPIRE_SHIFT)) set_key_name(down, "SHIFT");
     if (isKeyPressed(KEY_NSPIRE_CTRL)) set_key_name(down, "ALPHA");
     if (isKeyPressed(KEY_NSPIRE_VAR)) set_key_name(down, "VARS");
     if (isKeyPressed(KEY_NSPIRE_DOC)) set_key_name(down, "OPTN");
     if (isKeyPressed(KEY_NSPIRE_DEL)) set_key_name(down, "DEL");
     if (isKeyPressed(KEY_NSPIRE_TAB)) set_key_name(down, "AC");
-
     if (isKeyPressed(KEY_NSPIRE_UP)) set_key_name(down, "UP");
     if (isKeyPressed(KEY_NSPIRE_DOWN)) set_key_name(down, "DOWN");
-    if (isKeyPressed(KEY_NSPIRE_LEFT)) set_key_name(down, "LEFT");
-    if (isKeyPressed(KEY_NSPIRE_RIGHT)) set_key_name(down, "RIGHT");
-
-    if (isKeyPressed(KEY_NSPIRE_A)) set_key_name(down, "F1");
-    if (isKeyPressed(KEY_NSPIRE_B)) set_key_name(down, "F2");
-    if (isKeyPressed(KEY_NSPIRE_C)) set_key_name(down, "F3");
-    if (isKeyPressed(KEY_NSPIRE_D)) set_key_name(down, "F4");
-    if (isKeyPressed(KEY_NSPIRE_E)) set_key_name(down, "F5");
-    if (isKeyPressed(KEY_NSPIRE_F)) set_key_name(down, "F6");
-
-    if (isKeyPressed(KEY_NSPIRE_0)) set_key_name(down, "0");
-    if (isKeyPressed(KEY_NSPIRE_1)) set_key_name(down, "1");
-    if (isKeyPressed(KEY_NSPIRE_2)) set_key_name(down, "2");
-    if (isKeyPressed(KEY_NSPIRE_3)) set_key_name(down, "3");
-    if (isKeyPressed(KEY_NSPIRE_4)) set_key_name(down, "4");
-    if (isKeyPressed(KEY_NSPIRE_5)) set_key_name(down, "5");
-    if (isKeyPressed(KEY_NSPIRE_6)) set_key_name(down, "6");
-    if (isKeyPressed(KEY_NSPIRE_7)) set_key_name(down, "7");
-    if (isKeyPressed(KEY_NSPIRE_8)) set_key_name(down, "8");
-    if (isKeyPressed(KEY_NSPIRE_9)) set_key_name(down, "9");
-    if (isKeyPressed(KEY_NSPIRE_PERIOD)) set_key_name(down, "DP");
-    if (isKeyPressed(KEY_NSPIRE_NEGATIVE)) set_key_name(down, "NEG");
-
-    if (isKeyPressed(KEY_NSPIRE_G)) set_key_name(down, "PLUS");
-    if (isKeyPressed(KEY_NSPIRE_H)) set_key_name(down, "MINUS");
-    if (isKeyPressed(KEY_NSPIRE_I)) set_key_name(down, "MULT");
-    if (isKeyPressed(KEY_NSPIRE_J)) set_key_name(down, "DIV");
-    if (isKeyPressed(KEY_NSPIRE_K)) set_key_name(down, "LPAR");
-    if (isKeyPressed(KEY_NSPIRE_L)) set_key_name(down, "RPAR");
+Use code with caution.
+if (isKeyPressed(KEY_NSPIRE_LEFT)) set_key_name(down, "LEFT");
+if (isKeyPressed(KEY_NSPIRE_RIGHT)) set_key_name(down, "RIGHT");
+if (isKeyPressed(KEY_NSPIRE_A)) set_key_name(down, "F1");
+if (isKeyPressed(KEY_NSPIRE_B)) set_key_name(down, "F2");
+if (isKeyPressed(KEY_NSPIRE_C)) set_key_name(down, "F3");
+if (isKeyPressed(KEY_NSPIRE_D)) set_key_name(down, "F4");
+if (isKeyPressed(KEY_NSPIRE_E)) set_key_name(down, "F5");
+if (isKeyPressed(KEY_NSPIRE_F)) set_key_name(down, "F6");
+if (isKeyPressed(KEY_NSPIRE_0)) set_key_name(down, "0");
+if (isKeyPressed(KEY_NSPIRE_1)) set_key_name(down, "1");
+if (isKeyPressed(KEY_NSPIRE_2)) set_key_name(down, "2");
+if (isKeyPressed(KEY_NSPIRE_3)) set_key_name(down, "3");
+if (isKeyPressed(KEY_NSPIRE_4)) set_key_name(down, "4");
+if (isKeyPressed(KEY_NSPIRE_5)) set_key_name(down, "5");
+if (isKeyPressed(KEY_NSPIRE_6)) set_key_name(down, "6");
+if (isKeyPressed(KEY_NSPIRE_7)) set_key_name(down, "7");
+if (isKeyPressed(KEY_NSPIRE_8)) set_key_name(down, "8");
+if (isKeyPressed(KEY_NSPIRE_9)) set_key_name(down, "9");
+if (isKeyPressed(KEY_NSPIRE_PERIOD)) set_key_name(down, "DP");
+if (isKeyPressed(KEY_NSPIRE_NEGATIVE)) set_key_name(down, "NEG");
+if (isKeyPressed(KEY_NSPIRE_G)) set_key_name(down, "PLUS");
+if (isKeyPressed(KEY_NSPIRE_H)) set_key_name(down, "MINUS");
+if (isKeyPressed(KEY_NSPIRE_I)) set_key_name(down, "MULT");
+if (isKeyPressed(KEY_NSPIRE_J)) set_key_name(down, "DIV");
+if (isKeyPressed(KEY_NSPIRE_K)) set_key_name(down, "LPAR");
+if (isKeyPressed(KEY_NSPIRE_L)) set_key_name(down, "RPAR");
 if (isKeyPressed(KEY_NSPIRE_M)) set_key_name(down, "COMMA");
 if (isKeyPressed(KEY_NSPIRE_N)) set_key_name(down, "SQUARE");
 if (isKeyPressed(KEY_NSPIRE_O)) set_key_name(down, "POWER");
@@ -240,7 +284,7 @@ return i;
 SDL_Delay(15);
 }
 }
-void platform_clock(uint64_t emu_ms) { g_emu_ms = emu_ms; }
+void platform_clock(uint64_t emu_ms) { (void)emu_ms; }
 void platform_set_key_mode(bool shift, int alpha) { (void)shift; (void)alpha; }
 void platform_set_os_status(const char *msg) { (void)msg; }
 void platform_set_status_area_shown(bool shown) { (void)shown; }
@@ -255,10 +299,7 @@ bool platform_save_image(const char *path, const uint16_t *pixels, int w, int h,
 (void)path; (void)pixels; (void)w; (void)h; (void)scale;
 return false;
 }
-uint64_t platform_ticks_ms(void) {
-g_emu_ms += 4;
-return (g_emu_ms * 4) + ((uint64_t)SDL_GetTicks() * 4);
-}
+uint64_t platform_ticks_ms(void) { return (uint64_t)SDL_GetTicks(); }
 void platform_delay_ms(uint32_t ms) { SDL_Delay(ms); }
 static bool pick_g3a_file(char *out, size_t cap) {
 static char paths[MAX_GAMES][PATH_SZ];
@@ -286,7 +327,7 @@ return true;
 int sel = 0, scroll = 0;
 const int visible = 11;
 for (;;) {
-if (on_key_pressed() || isKeyPressed(KEY_NSPIRE_ESC)) return false;
+if (isKeyPressed(KEY_NSPIRE_ESC)) return false;
 if (isKeyPressed(KEY_NSPIRE_UP) && sel > 0) {
 sel--;
 if (sel < scroll) scroll = sel;
@@ -336,7 +377,7 @@ char g3a_path[G3A_PATH_SZ] = {0};
 if (argc > 1 && argv[ONE_IDX]) {
 snprintf(g3a_path, sizeof(g3a_path), "%s", argv[ONE_IDX]);
 } else if (!pick_g3a_file(g3a_path, sizeof(g3a_path))) {
-bool canceled = on_key_pressed() || isKeyPressed(KEY_NSPIRE_ESC);
+bool canceled = isKeyPressed(KEY_NSPIRE_ESC);
 SDL_Quit();
 if (!canceled) {
 show_msgbox("emuCasioCalc", "Place .g3a.tns files in /documents/casio/ and reopen!");
@@ -373,8 +414,8 @@ bool down[DOWN_SZ] = {0};
 int frame_skip = 0;
 while (emu.cpu.state == CPU_RUNNING) {
 uint32_t hz = sh7305_iphi_hz(&emu.hw);
-emu_run(&emu, ((uint64_t)hz / 2500) * SLICE_MS);
-if ((frame_skip & 1) == 0) {
+emu_run(&emu, ((uint64_t)hz / 1000) * SLICE_MS);
+if ((frame_skip % 3) == 0) {
 if (!platform_poll(down)) break;
 emu_update_keys(&emu, down);
 emu_present(&emu);
