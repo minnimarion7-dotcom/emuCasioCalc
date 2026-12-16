@@ -3,7 +3,7 @@ LD = nspire-gcc
 GENZEHN = genzehn
 MAKEPRG = make-prg
 
-CFLAGS = -O2 -Wall -Wextra -Wno-format -Wno-format-truncation -std=gnu11 -include /tmp/Ndless/ndless-sdk/include/keys.h -Isrc/engine -Isrc/engine/os -Isrc/views -Isrc/utils -DEMU_VERSION=\"1.0-nspire\"
+CFLAGS = -O2 -Wall -Wextra -Wno-format -Wno-format-truncation -std=gnu11 -Dst_mtime=st_mtim.tv_sec -include /tmp/Ndless/ndless-sdk/include/keys.h -Isrc/engine -Isrc/engine/os -Isrc/views -Isrc/utils -DEMU_VERSION=\"1.0-nspire\"
 LDFLAGS = -lSDL -lm
 
 SRCS = src/nspire_main.c \
