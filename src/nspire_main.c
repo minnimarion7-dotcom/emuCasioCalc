@@ -18,13 +18,23 @@
 
 #define SLICE_MS 15
 #define MAX_GAMES 64
+#define DOWN_SZ 256
+#define PATH_SZ 256
+#define NAME_SZ 64
+#define DIR_CNT 3
+#define G3A_PATH_SZ 512
+#define ERR_MSG_SZ 256
+#define FONT_CHARS 95
+#define FONT_ROWS 8
+#define ZERO_IDX 0
+#define ONE_IDX 1
 
 static SDL_Surface *screen = NULL;
 static int g_lang = LANG_EN;
 static int g_battery = BATTERY_CENTIVOLTS;
 static int g_font = FONT_STYLE_CLASSIC;
 
-static const uint8_t FONT8X8[95][8] = {
+static const uint8_t FONT8X8[FONT_CHARS][FONT_ROWS] = {
     {0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00},{0x18,0x3C,0x3C,0x18,0x18,0x00,0x18,0x00},
     {0x36,0x36,0x00,0x00,0x00,0x00,0x00,0x00},{0x36,0x36,0x7F,0x36,0x7F,0x36,0x36,0x00},
     {0x0C,0x3E,0x03,0x1E,0x30,0x1F,0x0C,0x00},{0x00,0x63,0x33,0x18,0x0C,0x66,0x63,0x00},
@@ -77,7 +87,7 @@ static const uint8_t FONT8X8[95][8] = {
 
 const uint8_t *platform_glyph(char c) {
     unsigned char u = (unsigned char)c;
-    if (u < 0x20 || u >= 0x20 + 95) u = '?';
+    if (u < 0x20 || u >= 0x20 + FONT_CHARS) u = '?';
     return FONT8X8[u - 0x20];
 }
 
@@ -127,11 +137,11 @@ void platform_present(const uint16_t *fb, int w, int h) {
 
 static void set_key_name(bool *down, const char *name) {
     int idx = key_find(name);
-    if (idx >= 0 && idx < 256) down[idx] = true;
+    if (idx >= 0 && idx < DOWN_SZ) down[idx] = true;
 }
 
 bool platform_poll(bool *down) {
-    memset(down, 0, 256);
+    memset(down, 0, DOWN_SZ);
     if (on_key_pressed()) return false;
 
     if (isKeyPressed(KEY_NSPIRE_ENTER) || isKeyPressed(KEY_NSPIRE_CLICK)) set_key_name(down, "EXE");
@@ -189,33 +199,32 @@ bool platform_poll(bool *down) {
 
 int platform_wait_key_timeout(uint32_t ms) {
     uint32_t start = SDL_GetTicks();
-    bool down[256];
+    bool down[DOWN_SZ];
     while (SDL_GetTicks() - start < ms) {
-        if (!platform_poll(down)) return -1;
-        for (int i = 0; i < KEY_COUNT; i++) {
-            if (down[i]) {
-                SDL_Delay(60);
-                return i;
-            }
-        }
+if (!platform_poll(down)) return -1;
+for (int i = 0; i < KEY_COUNT; i++) {
+if (down[i]) {
+SDL_Delay(60);
+return i;
+}
+}
 SDL_Delay(10);
 }
 return -2;
 }
 int platform_wait_key(void) {
-    bool down[256];
-    for (;;) {
-        if (!platform_poll(down)) return -1;
-        for (int i = 0; i < KEY_COUNT; i++) {
-            if (down[i]) {
-                SDL_Delay(80);
-                return i;
-            }
-        }
-        SDL_Delay(15);
-    }
+bool down[DOWN_SZ];
+for (;;) {
+if (!platform_poll(down)) return -1;
+for (int i = 0; i < KEY_COUNT; i++) {
+if (down[i]) {
+SDL_Delay(80);
+return i;
 }
-
+}
+SDL_Delay(15);
+}
+}
 void platform_clock(uint64_t emu_ms) { (void)emu_ms; }
 void platform_set_key_mode(bool shift, int alpha) { (void)shift; (void)alpha; }
 void platform_set_os_status(const char *msg) { (void)msg; }
@@ -223,168 +232,143 @@ void platform_set_status_area_shown(bool shown) { (void)shown; }
 void platform_set_language(int lang) { g_lang = lang; }
 int platform_language(void) { return g_lang; }
 void platform_flash(const char *msg) { (void)msg; }
-
 bool platform_save_bmp(const char *path, const uint16_t *pixels, int w, int h) {
-    (void)path; (void)pixels; (void)w; (void)h;
-    return false;
+(void)path; (void)pixels; (void)w; (void)h;
+return false;
 }
-
 bool platform_save_image(const char *path, const uint16_t *pixels, int w, int h, int scale) {
-    (void)path; (void)pixels; (void)w; (void)h; (void)scale;
-    return false;
+(void)path; (void)pixels; (void)w; (void)h; (void)scale;
+return false;
 }
-
 uint64_t platform_ticks_ms(void) { return (uint64_t)SDL_GetTicks(); }
 void platform_delay_ms(uint32_t ms) { SDL_Delay(ms); }
-
 static bool pick_g3a_file(char *out, size_t cap) {
-    static char paths[MAX_GAMES][256];
-    static char names[MAX_GAMES][64];
-    int count = 0;
-    const char *dirs[3] = {"/documents/casio", "/documents", "."};
-
-    for (int d = 0; d < 3 && count < MAX_GAMES; d++) {
-        DIR *dir = opendir(dirs[d]);
-        if (!dir) continue;
-        struct dirent *ent;
-        while ((ent = readdir(dir)) != NULL && count < MAX_GAMES) {
-            if (strstr(ent->d_name, ".g3a")) {
-                snprintf(paths[count], sizeof(paths[0]), "%s/%s", dirs[d], ent->d_name);
-                snprintf(names[count], sizeof(names[0]), "%s", ent->d_name);
-                count++;
-            }
-        }
-        closedir(dir);
-    }
-
-    if (count == 0) return false;
-    if (count == 1) {
-        snprintf(out, cap, "%s", paths[0]);
-        return true;
-    }
-
-    int sel = 0, scroll = 0;
-    const int visible = 11;
-
-    for (;;) {
-        if (on_key_pressed() || isKeyPressed(KEY_NSPIRE_ESC)) return false;
-        if (isKeyPressed(KEY_NSPIRE_UP) && sel > 0) {
-            sel--;
-            if (sel < scroll) scroll = sel;
-            SDL_Delay(120);
-        }
-        if (isKeyPressed(KEY_NSPIRE_DOWN) && sel < count - 1) {
-            sel++;
-            if (sel >= scroll + visible) scroll = sel - visible + 1;
-            SDL_Delay(120);
-        }
-        if (isKeyPressed(KEY_NSPIRE_ENTER) || isKeyPressed(KEY_NSPIRE_CLICK)) {
-            SDL_Delay(150);
-            snprintf(out, cap, "%s", paths[sel]);
-            return true;
-        }
-
-        if (SDL_MUSTLOCK(screen)) SDL_LockSurface(screen);
-        fill_rect(0, 0, 320, 240, 0x1082);
-        fill_rect(0, 0, 320, 22, 0x2A69);
-        draw_str(8, 7, "emuCasioCalc - Select Add-in", 0xFFFF);
-
-        for (int i = 0; i < visible && scroll + i < count; i++) {
-            int idx = scroll + i;
-            int y = 30 + i * 17;
-            if (idx == sel) {
-                fill_rect(6, y - 2, 308, 14, 0x04BF);
-                draw_str(12, y + 1, names[idx], 0xFFFF);
-            } else {
-                draw_str(12, y + 1, names[idx], 0xDEFB);
-            }
-        }
-
-        fill_rect(0, 222, 320, 18, 0x0841);
-        draw_str(8, 227, "Up/Down: Move  Enter: Run  Esc: Quit", 0xBDF7);
-        if (SDL_MUSTLOCK(screen)) SDL_UnlockSurface(screen);
-        SDL_Flip(screen);
-        SDL_Delay(20);
-    }
+static char paths[MAX_GAMES][PATH_SZ];
+static char names[MAX_GAMES][NAME_SZ];
+int count = 0;
+const char *dirs[DIR_CNT] = {"/documents/casio", "/documents", "."};
+for (int d = 0; d < DIR_CNT && count < MAX_GAMES; d++) {
+DIR *dir = opendir(dirs[d]);
+if (!dir) continue;
+struct dirent *ent;
+while ((ent = readdir(dir)) != NULL && count < MAX_GAMES) {
+if (strstr(ent->d_name, ".g3a")) {
+snprintf(paths[count], sizeof(paths[ZERO_IDX]), "%s/%s", dirs[d], ent->d_name);
+snprintf(names[count], sizeof(names[ZERO_IDX]), "%s", ent->d_name);
+count++;
 }
-
+}
+closedir(dir);
+}
+if (count == 0) return false;
+if (count == 1) {
+snprintf(out, cap, "%s", paths[ZERO_IDX]);
+return true;
+}
+int sel = 0, scroll = 0;
+const int visible = 11;
+for (;;) {
+if (on_key_pressed() || isKeyPressed(KEY_NSPIRE_ESC)) return false;
+if (isKeyPressed(KEY_NSPIRE_UP) && sel > 0) {
+sel--;
+if (sel < scroll) scroll = sel;
+SDL_Delay(120);
+}
+if (isKeyPressed(KEY_NSPIRE_DOWN) && sel < count - 1) {
+sel++;
+if (sel >= scroll + visible) scroll = sel - visible + 1;
+SDL_Delay(120);
+}
+if (isKeyPressed(KEY_NSPIRE_ENTER) || isKeyPressed(KEY_NSPIRE_CLICK)) {
+SDL_Delay(150);
+snprintf(out, cap, "%s", paths[sel]);
+return true;
+}
+if (SDL_MUSTLOCK(screen)) SDL_LockSurface(screen);
+fill_rect(0, 0, 320, 240, 0x1082);
+fill_rect(0, 0, 320, 22, 0x2A69);
+draw_str(8, 7, "emuCasioCalc - Select Add-in", 0xFFFF);
+for (int i = 0; i < visible && scroll + i < count; i++) {
+int idx = scroll + i;
+int y = 30 + i * 17;
+if (idx == sel) {
+fill_rect(6, y - 2, 308, 14, 0x04BF);
+draw_str(12, y + 1, names[idx], 0xFFFF);
+} else {
+draw_str(12, y + 1, names[idx], 0xDEFB);
+}
+}
+fill_rect(0, 222, 320, 18, 0x0841);
+draw_str(8, 227, "Up/Down: Move  Enter: Run  Esc: Quit", 0xBDF7);
+if (SDL_MUSTLOCK(screen)) SDL_UnlockSurface(screen);
+SDL_Flip(screen);
+SDL_Delay(20);
+}
+}
 int main(int argc, char **argv) {
-    if (SDL_Init(SDL_INIT_VIDEO) < 0) return 1;
-    screen = SDL_SetVideoMode(320, 240, 16, SDL_SWSURFACE);
-    if (!screen) {
-        SDL_Quit();
-        return 1;
-    }
-
-    mkdir("/documents/casio", 0755);
-    mkdir("/documents/casio/storage", 0755);
-
-    char g3a_path[512] = {0};
-    if (argc > 1 && argv[1]) {
-        snprintf(g3a_path, sizeof(g3a_path), "%s", argv[1]);
-    } else if (!pick_g3a_file(g3a_path, sizeof(g3a_path))) {
-        bool canceled = on_key_pressed() || isKeyPressed(KEY_NSPIRE_ESC);
-        SDL_Quit();
-        if (!canceled) {
-            show_msgbox("emuCasioCalc", "Place .g3a.tns files in /documents/casio/ and reopen!");
-        }
-        return 0;
-    }
-
-    static G3aFile file;
-    static Emu emu;
-
-    if (!g3a_read(g3a_path, &file)) {
-        SDL_Quit();
-        show_msgbox("Error", "Failed to read .g3a file.");
-        return 1;
-    }
-
-    memset(&emu, 0, sizeof(emu));
-    if (!emu_init(&emu, MODEL_CG50)) {
-        g3a_close(&file);
-        SDL_Quit();
-        show_msgbox("Error", "Out of RAM initializing emulator.");
-        return 1;
-    }
-
-    emu.data_dir = "/documents/casio/storage";
-    emu.battery_cv = g_battery;
-    emu.language = g_lang;
-    display_set_font_style(g_font);
-
-    if (!g3a_map(&emu, &file)) {
-        emu_free(&emu);
-        g3a_close(&file);
-        SDL_Quit();
-        show_msgbox("Error", "Failed to map .g3a into memory.");
-        return 1;
-    }
-
-    emu_start(&emu);
-
-    bool down[256] = {0};
-    while (emu.cpu.state == CPU_RUNNING) {
-        uint32_t hz = sh7305_iphi_hz(&emu.hw);
-        emu_run(&emu, (uint64_t)hz / 1000 * SLICE_MS);
-        if (!platform_poll(down)) break;
-        emu_update_keys(&emu, down);
-        emu_present(&emu);
-    }
-
-    int final_state = emu.cpu.state;
-    char err_msg[256] = {0};
-    if (final_state == CPU_ERROR) {
-        snprintf(err_msg, sizeof(err_msg), "CPU Error: %s\nPC: %08lX", emu.cpu.error, (unsigned long)emu.cpu.pc);
-    }
-
-    emu_free(&emu);
-    g3a_close(&file);
-    SDL_Quit();
-
-    if (final_state == CPU_ERROR) {
-        show_msgbox("Add-in Stopped", err_msg);
-    }
-
-    return 0;
+if (SDL_Init(SDL_INIT_VIDEO) < 0) return 1;
+screen = SDL_SetVideoMode(320, 240, 16, SDL_SWSURFACE);
+if (!screen) {
+SDL_Quit();
+return 1;
+}
+mkdir("/documents/casio", 0755);
+mkdir("/documents/casio/storage", 0755);
+char g3a_path[G3A_PATH_SZ] = {0};
+if (argc > 1 && argv[ONE_IDX]) {
+snprintf(g3a_path, sizeof(g3a_path), "%s", argv[ONE_IDX]);
+} else if (!pick_g3a_file(g3a_path, sizeof(g3a_path))) {
+bool canceled = on_key_pressed() || isKeyPressed(KEY_NSPIRE_ESC);
+SDL_Quit();
+if (!canceled) {
+show_msgbox("emuCasioCalc", "Place .g3a.tns files in /documents/casio/ and reopen!");
+}
+return 0;
+}
+static G3aFile file;
+static Emu emu;
+if (!g3a_read(g3a_path, &file)) {
+SDL_Quit();
+show_msgbox("Error", "Failed to read .g3a file.");
+return 1;
+}
+memset(&emu, 0, sizeof(emu));
+if (!emu_init(&emu, MODEL_CG50)) {
+g3a_close(&file);
+SDL_Quit();
+show_msgbox("Error", "Out of RAM initializing emulator.");
+return 1;
+}
+emu.data_dir = "/documents/casio/storage";
+emu.battery_cv = g_battery;
+emu.language = g_lang;
+display_set_font_style(g_font);
+if (!g3a_map(&emu, &file)) {
+emu_free(&emu);
+g3a_close(&file);
+SDL_Quit();
+show_msgbox("Error", "Failed to map .g3a into memory.");
+return 1;
+}
+emu_start(&emu);
+bool down[DOWN_SZ] = {0};
+while (emu.cpu.state == CPU_RUNNING) {
+uint32_t hz = sh7305_iphi_hz(&emu.hw);
+emu_run(&emu, (uint64_t)hz / 1000 * SLICE_MS);
+if (!platform_poll(down)) break;
+emu_update_keys(&emu, down);
+emu_present(&emu);
+}
+int final_state = emu.cpu.state;
+char err_msg[ERR_MSG_SZ] = {0};
+if (final_state == CPU_ERROR) {
+snprintf(err_msg, sizeof(err_msg), "CPU Error: %s\nPC: %08lX", emu.cpu.error, (unsigned long)emu.cpu.pc);
+}
+emu_free(&emu);
+g3a_close(&file);
+SDL_Quit();
+if (final_state == CPU_ERROR) {
+show_msgbox("Add-in Stopped", err_msg);
+}
+return 0;
 }
