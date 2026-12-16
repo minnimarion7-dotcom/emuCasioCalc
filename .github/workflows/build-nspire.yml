@@ -18,9 +18,11 @@ jobs:
           sudo apt-get install -y build-essential git gcc-arm-none-eabi libnewlib-arm-none-eabi libstdc++-arm-none-eabi-newlib zlib1g-dev libboost-program-options-dev python3-dev
 
       - name: Fetch Ndless
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euxo pipefail
-          git clone --recursive https://github.com /tmp/Ndless
+          gh repo clone ndless-nspire/Ndless /tmp/Ndless -- --recursive
           git -C /tmp/Ndless checkout "$NDLESS_REF"
           git -C /tmp/Ndless submodule update --init --recursive
           echo "Ndless commit: $(git -C /tmp/Ndless rev-parse HEAD)"
