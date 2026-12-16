@@ -16,6 +16,7 @@
 #include "platform.h"
 
 #define SLICE_MS 15
+#define MAX_GAMES 64
 
 static SDL_Surface *screen = NULL;
 static int g_lang = LANG_EN;
@@ -77,6 +78,31 @@ const uint8_t *platform_glyph(char c) {
     unsigned char u = (unsigned char)c;
     if (u < 0x20 || u >= 0x20 + 95) u = '?';
     return FONT8X8[u - 0x20];
+}
+
+static void draw_str(int x, int y, const char *s, uint16_t fg) {
+    if (!screen) return;
+    uint16_t *dst = (uint16_t *)screen->pixels;
+    for (; *s && x < 312; s++, x += 8) {
+        const uint8_t *g = platform_glyph(*s);
+        for (int row = 0; row < 8 && y + row < 240; row++) {
+            uint8_t bits = g[row];
+            for (int col = 0; col < 8; col++) {
+                if (bits & (0x80 >> col))
+                    dst[(y + row) * 320 + (x + col)] = fg;
+            }
+        }
+    }
+}
+
+static void fill_rect(int x, int y, int w, int h, uint16_t color) {
+    if (!screen) return;
+    uint16_t *dst = (uint16_t *)screen->pixels;
+    for (int r = y; r < y + h && r < 240; r++) {
+        for (int c = x; c < x + w && c < 320; c++) {
+            dst[r * 320 + c] = color;
+        }
+    }
 }
 
 void platform_present(const uint16_t *fb, int w, int h) {
@@ -141,20 +167,21 @@ bool platform_poll(bool *down) {
     if (isKeyPressed(KEY_NSPIRE_9)) set_key_name(down, "9");
     if (isKeyPressed(KEY_NSPIRE_PERIOD)) set_key_name(down, "DP");
     if (isKeyPressed(KEY_NSPIRE_NEGATIVE)) set_key_name(down, "NEG");
-    if (isKeyPressed(KEY_NSPIRE_PLUS)) set_key_name(down, "PLUS");
-    if (isKeyPressed(KEY_NSPIRE_MINUS)) set_key_name(down, "MINUS");
-    if (isKeyPressed(KEY_NSPIRE_MULTIPLY)) set_key_name(down, "MULT");
-    if (isKeyPressed(KEY_NSPIRE_DIVIDE)) set_key_name(down, "DIV");
-    if (isKeyPressed(KEY_NSPIRE_LP)) set_key_name(down, "LPAR");
-    if (isKeyPressed(KEY_NSPIRE_RP)) set_key_name(down, "RPAR");
-    if (isKeyPressed(KEY_NSPIRE_COMMA)) set_key_name(down, "COMMA");
-    if (isKeyPressed(KEY_NSPIRE_SQU)) set_key_name(down, "SQUARE");
-    if (isKeyPressed(KEY_NSPIRE_EXP)) set_key_name(down, "POWER");
-    if (isKeyPressed(KEY_NSPIRE_LOG)) set_key_name(down, "LOG");
-    if (isKeyPressed(KEY_NSPIRE_LN)) set_key_name(down, "LN");
-    if (isKeyPressed(KEY_NSPIRE_SIN)) set_key_name(down, "SIN");
-    if (isKeyPressed(KEY_NSPIRE_COS)) set_key_name(down, "COS");
-    if (isKeyPressed(KEY_NSPIRE_TAN)) set_key_name(down, "TAN");
+
+    if (isKeyPressed(KEY_NSPIRE_G)) set_key_name(down, "PLUS");
+    if (isKeyPressed(KEY_NSPIRE_H)) set_key_name(down, "MINUS");
+    if (isKeyPressed(KEY_NSPIRE_I)) set_key_name(down, "MULT");
+    if (isKeyPressed(KEY_NSPIRE_J)) set_key_name(down, "DIV");
+    if (isKeyPressed(KEY_NSPIRE_K)) set_key_name(down, "LPAR");
+    if (isKeyPressed(KEY_NSPIRE_L)) set_key_name(down, "RPAR");
+    if (isKeyPressed(KEY_NSPIRE_M)) set_key_name(down, "COMMA");
+    if (isKeyPressed(KEY_NSPIRE_N)) set_key_name(down, "SQUARE");
+    if (isKeyPressed(KEY_NSPIRE_O)) set_key_name(down, "POWER");
+    if (isKeyPressed(KEY_NSPIRE_P)) set_key_name(down, "LOG");
+    if (isKeyPressed(KEY_NSPIRE_Q)) set_key_name(down, "LN");
+    if (isKeyPressed(KEY_NSPIRE_R)) set_key_name(down, "SIN");
+    if (isKeyPressed(KEY_NSPIRE_S)) set_key_name(down, "COS");
+    if (isKeyPressed(KEY_NSPIRE_T)) set_key_name(down, "TAN");
 
     return true;
 }
@@ -176,19 +203,18 @@ int platform_wait_key_timeout(uint32_t ms) {
 }
 
 int platform_wait_key(void) {
-    bool down[256];
-    for (;;) {
-        if (!platform_poll(down)) return -1;
-        for (int i = 0; i < KEY_COUNT; i++) {
-            if (down[i]) {
-                SDL_Delay(80);
-                return i;
-            }
-        }
-        SDL_Delay(15);
-    }
+bool down[256];
+for (;;) {
+if (!platform_poll(down)) return -1;
+for (int i = 0; i < KEY_COUNT; i++) {
+if (down[i]) {
+SDL_Delay(80);
+return i;
 }
-
+}
+SDL_Delay(15);
+}
+}
 void platform_clock(uint64_t emu_ms) { (void)emu_ms; }
 void platform_set_key_mode(bool shift, int alpha) { (void)shift; (void)alpha; }
 void platform_set_os_status(const char *msg) { (void)msg; }
@@ -196,7 +222,6 @@ void platform_set_status_area_shown(bool shown) { (void)shown; }
 void platform_set_language(int lang) { g_lang = lang; }
 int platform_language(void) { return g_lang; }
 void platform_flash(const char *msg) { (void)msg; }
-
 bool platform_save_bmp(const char *path, const uint16_t *pixels, int w, int h) {
 (void)path; (void)pixels; (void)w; (void)h;
 return false;
@@ -207,22 +232,68 @@ return false;
 }
 uint64_t platform_ticks_ms(void) { return (uint64_t)SDL_GetTicks(); }
 void platform_delay_ms(uint32_t ms) { SDL_Delay(ms); }
-static bool find_g3a_file(char *out, size_t cap) {
+static bool pick_g3a_file(char *out, size_t cap) {
+static char paths[MAX_GAMES][256];
+static char names[MAX_GAMES][64];
+int count = 0;
 const char *dirs[3] = {"/documents/casio", "/documents", "."};
-for (int d = 0; d < 3; d++) {
+for (int d = 0; d < 3 && count < MAX_GAMES; d++) {
 DIR *dir = opendir(dirs[d]);
 if (!dir) continue;
 struct dirent *ent;
-while ((ent = readdir(dir)) != NULL) {
+while ((ent = readdir(dir)) != NULL && count < MAX_GAMES) {
 if (strstr(ent->d_name, ".g3a")) {
-snprintf(out, cap, "%s/%s", dirs[d], ent->d_name);
+snprintf(paths[count], sizeof(paths[0]), "%s/%s", dirs[d], ent->d_name);
+snprintf(names[count], sizeof(names[0]), "%s", ent->d_name);
+count++;
+}
+}
 closedir(dir);
+}
+if (count == 0) return false;
+if (count == 1) {
+snprintf(out, cap, "%s", paths[0]);
 return true;
 }
+int sel = 0, scroll = 0;
+const int visible = 11;
+for (;;) {
+if (isKeyPressed(KEY_NSPIRE_ON) || isKeyPressed(KEY_NSPIRE_ESC)) return false;
+if (isKeyPressed(KEY_NSPIRE_UP) && sel > 0) {
+sel--;
+if (sel < scroll) scroll = sel;
+SDL_Delay(120);
 }
-closedir(dir);
+if (isKeyPressed(KEY_NSPIRE_DOWN) && sel < count - 1) {
+sel++;
+if (sel >= scroll + visible) scroll = sel - visible + 1;
+SDL_Delay(120);
 }
-return false;
+if (isKeyPressed(KEY_NSPIRE_ENTER) || isKeyPressed(KEY_NSPIRE_CLICK)) {
+SDL_Delay(150);
+snprintf(out, cap, "%s", paths[sel]);
+return true;
+}
+if (SDL_MUSTLOCK(screen)) SDL_LockSurface(screen);
+fill_rect(0, 0, 320, 240, 0x1082);
+fill_rect(0, 0, 320, 22, 0x2A69);
+draw_str(8, 7, "emuCasioCalc - Select Add-in", 0xFFFF);
+for (int i = 0; i < visible && scroll + i < count; i++) {
+int idx = scroll + i;
+int y = 30 + i * 17;
+if (idx == sel) {
+fill_rect(6, y - 2, 308, 14, 0x04BF);
+draw_str(12, y + 1, names[idx], 0xFFFF);
+} else {
+draw_str(12, y + 1, names[idx], 0xDEFB);
+}
+}
+fill_rect(0, 222, 320, 18, 0x0841);
+draw_str(8, 227, "Up/Down: Move  Enter: Run  Esc: Quit", 0xBDF7);
+if (SDL_MUSTLOCK(screen)) SDL_UnlockSurface(screen);
+SDL_Flip(screen);
+SDL_Delay(20);
+}
 }
 int main(int argc, char **argv) {
 if (SDL_Init(SDL_INIT_VIDEO) < 0) return 1;
@@ -232,9 +303,11 @@ mkdir("/documents/casio", 0755);
 mkdir("/documents/casio/storage", 0755);
 char g3a_path[512] = {0};
 if (argc > 1 && argv[1]) {
-snprintf(g3a_path, sizeof g3a_path, "%s", argv[1]);
-} else if (!find_g3a_file(g3a_path, sizeof g3a_path)) {
-show_msgbox("emuCasioCalc", "Place a .g3a.tns file in /documents/casio/ and reopen!");
+snprintf(g3a_path, sizeof(g3a_path), "%s", argv[1]);
+} else if (!pick_g3a_file(g3a_path, sizeof(g3a_path))) {
+if (!isKeyPressed(KEY_NSPIRE_ON) && !isKeyPressed(KEY_NSPIRE_ESC)) {
+show_msgbox("emuCasioCalc", "Place .g3a.tns files in /documents/casio/ and reopen!");
+}
 SDL_Quit();
 return 0;
 }
@@ -245,7 +318,7 @@ show_msgbox("Error", "Failed to read .g3a file.");
 SDL_Quit();
 return 1;
 }
-memset(&emu, 0, sizeof emu);
+memset(&emu, 0, sizeof(emu));
 if (!emu_init(&emu, MODEL_CG50)) {
 show_msgbox("Error", "Out of RAM initializing emulator.");
 g3a_close(&file);
@@ -275,7 +348,7 @@ emu_present(&emu);
 }
 if (emu.cpu.state == CPU_ERROR) {
 char msg[256];
-snprintf(msg, sizeof msg, "CPU Error: %s\nPC: %08X", emu.cpu.error, emu.cpu.pc);
+snprintf(msg, sizeof(msg), "CPU Error: %s\nPC: %08lX", emu.cpu.error, (unsigned long)emu.cpu.pc);
 show_msgbox("Add-in Stopped", msg);
 }
 emu_free(&emu);
