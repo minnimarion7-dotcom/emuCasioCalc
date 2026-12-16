@@ -219,7 +219,6 @@ bool platform_poll(bool *down) {
     if (isKeyPressed(KEY_NSPIRE_TAB)) set_key_name(down, "AC");
     if (isKeyPressed(KEY_NSPIRE_UP)) set_key_name(down, "UP");
     if (isKeyPressed(KEY_NSPIRE_DOWN)) set_key_name(down, "DOWN");
-Use code with caution.
 if (isKeyPressed(KEY_NSPIRE_LEFT)) set_key_name(down, "LEFT");
 if (isKeyPressed(KEY_NSPIRE_RIGHT)) set_key_name(down, "RIGHT");
 if (isKeyPressed(KEY_NSPIRE_A)) set_key_name(down, "F1");
