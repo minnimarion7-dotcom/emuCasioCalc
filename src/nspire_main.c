@@ -1,6 +1,5 @@
 #include "/tmp/Ndless/ndless-sdk/include/keys.h"
 #include <libndls.h>
-#include <SDL/SDL.h>
 #include <dirent.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -17,6 +16,7 @@
 #include "platform.h"
 
 #define SLICE_MS 16
+#define FRAME_SKIP 3
 #define MAX_GAMES 64
 #define DOWN_SZ 256
 #define PATH_SZ 256
@@ -29,11 +29,20 @@
 #define ZERO_IDX 0
 #define ONE_IDX 1
 
-static SDL_Surface *screen = NULL;
+/* Direct RGB565 VRAM buffer for fast lcd_blit() without SDL overhead */
+static uint16_t vram[320 * 240] __attribute__((aligned(32)));
+
 static int g_lang = LANG_EN;
 static int g_battery = BATTERY_CENTIVOLTS;
 static int g_font = FONT_STYLE_CLASSIC;
 static uint32_t g_last_hash = 0;
+
+/* Live FPS counter state */
+static uint32_t g_fps_frames = 0;
+static uint32_t g_fps_last_ms = 0;
+static int g_current_fps = 0;
+static char g_fps_str[16] = "FPS:--";
+static bool g_fps_dirty = true;
 
 static const uint8_t FONT8X8[FONT_CHARS][FONT_ROWS] = {
     {0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00},{0x18,0x3C,0x3C,0x18,0x18,0x00,0x18,0x00},
@@ -86,6 +95,22 @@ static const uint8_t FONT8X8[FONT_CHARS][FONT_ROWS] = {
     {0x6E,0x3B,0x00,0x00,0x00,0x00,0x00,0x00}
 };
 
+/* Hardware 32,768 Hz free-running timer on TI-Nspire CX / CX II -> milliseconds */
+uint64_t platform_ticks_ms(void) {
+    static uint32_t last_raw = 0;
+    static uint64_t total_ticks = 0;
+    volatile uint32_t *timer_val = (volatile uint32_t *)0x900D000C;
+    uint32_t now = *timer_val;
+    uint32_t delta = (now >= last_raw) ? (now - last_raw) : (0xFFFFFFFFU - last_raw + now + 1U);
+    last_raw = now;
+    total_ticks += delta;
+    return (total_ticks * 1000ULL) >> 15;
+}
+
+void platform_delay_ms(uint32_t ms) {
+    msleep(ms);
+}
+
 const uint8_t *platform_glyph(char c) {
     unsigned char u = (unsigned char)c;
     if (u < 0x20 || u >= 0x20 + FONT_CHARS) u = '?';
@@ -93,56 +118,58 @@ const uint8_t *platform_glyph(char c) {
 }
 
 static void draw_str(int x, int y, const char *s, uint16_t fg) {
-    if (!screen) return;
-    uint16_t *dst = (uint16_t *)screen->pixels;
     for (; *s && x < 312; s++, x += 8) {
         const uint8_t *g = platform_glyph(*s);
         for (int row = 0; row < 8 && y + row < 240; row++) {
             uint8_t bits = g[row];
+            uint16_t *dst_row = &vram[(y + row) * 320 + x];
             for (int col = 0; col < 8; col++) {
                 if (bits & (1 << col))
-                    dst[(y + row) * 320 + (x + col)] = fg;
+                    dst_row[col] = fg;
             }
         }
     }
 }
 
 static void fill_rect(int x, int y, int w, int h, uint16_t color) {
-    if (!screen) return;
-    uint16_t *dst = (uint16_t *)screen->pixels;
     for (int r = y; r < y + h && r < 240; r++) {
-        for (int c = x; c < x + w && c < 320; c++) {
-            dst[r * 320 + c] = color;
+        uint16_t *dst_row = &vram[r * 320 + x];
+        for (int c = 0; c < w && (x + c) < 320; c++) {
+            dst_row[c] = color;
         }
     }
 }
 
+static inline void present_vram(void) {
+    lcd_blit(vram, SCR_320x240_565);
+}
+
 static bool show_pause_menu(void) {
-    if (!screen) return true;
-    while (isKeyPressed(KEY_NSPIRE_MENU)) SDL_Delay(15);
+    while (isKeyPressed(KEY_NSPIRE_MENU)) msleep(15);
 
     int sel = 0;
     for (;;) {
         if (isKeyPressed(KEY_NSPIRE_UP) && sel > 0) {
             sel = 0;
-            SDL_Delay(140);
+            msleep(140);
         }
         if (isKeyPressed(KEY_NSPIRE_DOWN) && sel < 1) {
             sel = 1;
-            SDL_Delay(140);
+            msleep(140);
         }
         if (isKeyPressed(KEY_NSPIRE_ESC) || isKeyPressed(KEY_NSPIRE_MENU)) {
-            while (isKeyPressed(KEY_NSPIRE_ESC) || isKeyPressed(KEY_NSPIRE_MENU)) SDL_Delay(15);
+            while (isKeyPressed(KEY_NSPIRE_ESC) || isKeyPressed(KEY_NSPIRE_MENU)) msleep(15);
             g_last_hash = 0;
+            g_fps_dirty = true;
             return false;
         }
         if (isKeyPressed(KEY_NSPIRE_ENTER) || isKeyPressed(KEY_NSPIRE_CLICK)) {
-            while (isKeyPressed(KEY_NSPIRE_ENTER) || isKeyPressed(KEY_NSPIRE_CLICK)) SDL_Delay(15);
+            while (isKeyPressed(KEY_NSPIRE_ENTER) || isKeyPressed(KEY_NSPIRE_CLICK)) msleep(15);
             g_last_hash = 0;
+            g_fps_dirty = true;
             return sel == 1;
         }
 
-        if (SDL_MUSTLOCK(screen)) SDL_LockSurface(screen);
         fill_rect(58, 68, 204, 104, 0xFFFF);
         fill_rect(60, 70, 200, 100, 0x1082);
         fill_rect(60, 70, 200, 22, 0x2A69);
@@ -158,24 +185,41 @@ static bool show_pause_menu(void) {
             draw_str(92, 131, "Exit Emulator", 0xFFFF);
         }
         draw_str(74, 154, "Up/Dn: Move  Enter: OK", 0xBDF7);
-        if (SDL_MUSTLOCK(screen)) SDL_UnlockSurface(screen);
-        SDL_Flip(screen);
-        SDL_Delay(20);
+
+        present_vram();
+        msleep(20);
     }
 }
 
 void platform_present(const uint16_t *fb, int w, int h) {
-    if (!screen || !fb) return;
-    uint32_t hash = 2166136261u;
+    if (!fb) return;
+
+    /* Update live FPS counter every 500ms */
+    g_fps_frames++;
+    uint32_t now_ms = (uint32_t)platform_ticks_ms();
+    if (g_fps_last_ms == 0) {
+        g_fps_last_ms = now_ms;
+    } else if (now_ms - g_fps_last_ms >= 500) {
+        g_current_fps = (int)((g_fps_frames * 1000U) / (now_ms - g_fps_last_ms));
+        snprintf(g_fps_str, sizeof(g_fps_str), "FPS:%d", g_current_fps);
+        g_fps_frames = 0;
+        g_fps_last_ms = now_ms;
+        g_fps_dirty = true;
+    }
+
+    /* Fast XOR-shift hash (avoids slow ARM9 32-bit multiply per sample) */
+    uint32_t hash = 0x811C9DC5u;
     const uint32_t *fb32 = (const uint32_t *)fb;
     int words = (w * h) >> 1;
-    for (int i = 0; i < words; i += 32) {
-        hash = (hash ^ fb32[i]) * 16777619u;
+    for (int i = 0; i < words; i += 64) {
+        hash = ((hash << 5) | (hash >> 27)) ^ fb32[i];
     }
-    if (hash == g_last_hash) return;
-    g_last_hash = hash;
 
-    if (SDL_MUSTLOCK(screen)) SDL_LockSurface(screen);
+    /* Skip full screen redraw if frame didn't change and FPS text didn't update */
+    if (hash == g_last_hash && !g_fps_dirty) return;
+    g_last_hash = hash;
+    g_fps_dirty = false;
+
     static int sx[320], sy[240], last_w = 0, last_h = 0;
     if (w != last_w || h != last_h) {
         for (int x = 0; x < 320; x++) sx[x] = (x * w) / 320;
@@ -183,42 +227,43 @@ void platform_present(const uint16_t *fb, int w, int h) {
         last_w = w;
         last_h = h;
     }
-    uint16_t *dst = (uint16_t *)screen->pixels;
+
     for (int y = 0; y < 240; y++) {
         const uint16_t *src_row = fb + sy[y] * w;
-        uint16_t *dst_row = dst + y * 320;
+        uint16_t *dst_row = vram + y * 320;
         for (int x = 0; x < 320; x += 4) {
             dst_row[x]     = src_row[sx[x]];
-            dst_row[x + 1] = src_row[sx[x + 1]];
-            dst_row[x + 2] = src_row[sx[x + 2]];
-            dst_row[x + 3] = src_row[sx[x + 3]];
-        }
-    }
-    if (SDL_MUSTLOCK(screen)) SDL_UnlockSurface(screen);
-    SDL_Flip(screen);
+dst_row[x + 1] = src_row[sx[x + 1]];
+dst_row[x + 2] = src_row[sx[x + 2]];
+dst_row[x + 3] = src_row[sx[x + 3]];
 }
-
+}
+/* Draw dark badge + green FPS readout in top-left corner */
+int badge_w = (int)strlen(g_fps_str) * 8 + 6;
+fill_rect(2, 2, badge_w, 12, 0x0000);
+draw_str(5, 4, g_fps_str, 0x07E0);
+present_vram();
+}
 static void set_key_name(bool *down, const char *name) {
-    int idx = key_find(name);
-    if (idx >= 0 && idx < DOWN_SZ) down[idx] = true;
+int idx = key_find(name);
+if (idx >= 0 && idx < DOWN_SZ) down[idx] = true;
 }
-
 bool platform_poll(bool *down) {
-    memset(down, 0, DOWN_SZ);
-    if (isKeyPressed(KEY_NSPIRE_MENU)) {
-        if (show_pause_menu()) return false;
-    }
-    if (isKeyPressed(KEY_NSPIRE_ENTER) || isKeyPressed(KEY_NSPIRE_CLICK)) set_key_name(down, "EXE");
-    if (isKeyPressed(KEY_NSPIRE_ESC)) set_key_name(down, "EXIT");
-    if (isKeyPressed(KEY_NSPIRE_SCRATCHPAD)) set_key_name(down, "MENU");
-    if (isKeyPressed(KEY_NSPIRE_SHIFT)) set_key_name(down, "SHIFT");
-    if (isKeyPressed(KEY_NSPIRE_CTRL)) set_key_name(down, "ALPHA");
-    if (isKeyPressed(KEY_NSPIRE_VAR)) set_key_name(down, "VARS");
-    if (isKeyPressed(KEY_NSPIRE_DOC)) set_key_name(down, "OPTN");
-    if (isKeyPressed(KEY_NSPIRE_DEL)) set_key_name(down, "DEL");
-    if (isKeyPressed(KEY_NSPIRE_TAB)) set_key_name(down, "AC");
-    if (isKeyPressed(KEY_NSPIRE_UP)) set_key_name(down, "UP");
-    if (isKeyPressed(KEY_NSPIRE_DOWN)) set_key_name(down, "DOWN");
+memset(down, 0, DOWN_SZ);
+if (isKeyPressed(KEY_NSPIRE_MENU)) {
+if (show_pause_menu()) return false;
+}
+if (isKeyPressed(KEY_NSPIRE_ENTER) || isKeyPressed(KEY_NSPIRE_CLICK)) set_key_name(down, "EXE");
+if (isKeyPressed(KEY_NSPIRE_ESC)) set_key_name(down, "EXIT");
+if (isKeyPressed(KEY_NSPIRE_SCRATCHPAD)) set_key_name(down, "MENU");
+if (isKeyPressed(KEY_NSPIRE_SHIFT)) set_key_name(down, "SHIFT");
+if (isKeyPressed(KEY_NSPIRE_CTRL)) set_key_name(down, "ALPHA");
+if (isKeyPressed(KEY_NSPIRE_VAR)) set_key_name(down, "VARS");
+if (isKeyPressed(KEY_NSPIRE_DOC)) set_key_name(down, "OPTN");
+if (isKeyPressed(KEY_NSPIRE_DEL)) set_key_name(down, "DEL");
+if (isKeyPressed(KEY_NSPIRE_TAB)) set_key_name(down, "AC");
+if (isKeyPressed(KEY_NSPIRE_UP)) set_key_name(down, "UP");
+if (isKeyPressed(KEY_NSPIRE_DOWN)) set_key_name(down, "DOWN");
 if (isKeyPressed(KEY_NSPIRE_LEFT)) set_key_name(down, "LEFT");
 if (isKeyPressed(KEY_NSPIRE_RIGHT)) set_key_name(down, "RIGHT");
 if (isKeyPressed(KEY_NSPIRE_A)) set_key_name(down, "F1");
@@ -256,17 +301,17 @@ if (isKeyPressed(KEY_NSPIRE_T)) set_key_name(down, "TAN");
 return true;
 }
 int platform_wait_key_timeout(uint32_t ms) {
-uint32_t start = SDL_GetTicks();
+uint64_t start = platform_ticks_ms();
 bool down[DOWN_SZ];
-while (SDL_GetTicks() - start < ms) {
+while (platform_ticks_ms() - start < ms) {
 if (!platform_poll(down)) return -1;
 for (int i = 0; i < KEY_COUNT; i++) {
 if (down[i]) {
-SDL_Delay(60);
+msleep(60);
 return i;
 }
 }
-SDL_Delay(10);
+msleep(10);
 }
 return -2;
 }
@@ -276,11 +321,11 @@ for (;;) {
 if (!platform_poll(down)) return -1;
 for (int i = 0; i < KEY_COUNT; i++) {
 if (down[i]) {
-SDL_Delay(80);
+msleep(80);
 return i;
 }
 }
-SDL_Delay(15);
+msleep(15);
 }
 }
 void platform_clock(uint64_t emu_ms) { (void)emu_ms; }
@@ -298,8 +343,6 @@ bool platform_save_image(const char *path, const uint16_t *pixels, int w, int h,
 (void)path; (void)pixels; (void)w; (void)h; (void)scale;
 return false;
 }
-uint64_t platform_ticks_ms(void) { return (uint64_t)SDL_GetTicks(); }
-void platform_delay_ms(uint32_t ms) { SDL_Delay(ms); }
 static bool pick_g3a_file(char *out, size_t cap) {
 static char paths[MAX_GAMES][PATH_SZ];
 static char names[MAX_GAMES][NAME_SZ];
@@ -330,19 +373,18 @@ if (isKeyPressed(KEY_NSPIRE_ESC)) return false;
 if (isKeyPressed(KEY_NSPIRE_UP) && sel > 0) {
 sel--;
 if (sel < scroll) scroll = sel;
-SDL_Delay(120);
+msleep(120);
 }
 if (isKeyPressed(KEY_NSPIRE_DOWN) && sel < count - 1) {
 sel++;
 if (sel >= scroll + visible) scroll = sel - visible + 1;
-SDL_Delay(120);
+msleep(120);
 }
 if (isKeyPressed(KEY_NSPIRE_ENTER) || isKeyPressed(KEY_NSPIRE_CLICK)) {
-SDL_Delay(150);
+msleep(150);
 snprintf(out, cap, "%s", paths[sel]);
 return true;
 }
-if (SDL_MUSTLOCK(screen)) SDL_LockSurface(screen);
 fill_rect(0, 0, 320, 240, 0x1082);
 fill_rect(0, 0, 320, 22, 0x2A69);
 draw_str(8, 7, "emuCasioCalc by ianthesussy", 0xFFFF);
@@ -358,18 +400,12 @@ draw_str(12, y + 1, names[idx], 0xDEFB);
 }
 fill_rect(0, 222, 320, 18, 0x0841);
 draw_str(8, 227, "Up/Down: Move  Enter: Run  Menu: Pause", 0xBDF7);
-if (SDL_MUSTLOCK(screen)) SDL_UnlockSurface(screen);
-SDL_Flip(screen);
-SDL_Delay(20);
+present_vram();
+msleep(20);
 }
 }
 int main(int argc, char **argv) {
-if (SDL_Init(SDL_INIT_VIDEO) < 0) return 1;
-screen = SDL_SetVideoMode(320, 240, 16, SDL_SWSURFACE);
-if (!screen) {
-SDL_Quit();
-return 1;
-}
+lcd_init(SCR_320x240_565);
 mkdir("/documents/casio", 0755);
 mkdir("/documents/casio/storage", 0755);
 char g3a_path[G3A_PATH_SZ] = {0};
@@ -377,7 +413,7 @@ if (argc > 1 && argv[ONE_IDX]) {
 snprintf(g3a_path, sizeof(g3a_path), "%s", argv[ONE_IDX]);
 } else if (!pick_g3a_file(g3a_path, sizeof(g3a_path))) {
 bool canceled = isKeyPressed(KEY_NSPIRE_ESC);
-SDL_Quit();
+lcd_init(SCR_TYPE_INVALID);
 if (!canceled) {
 show_msgbox("emuCasioCalc", "Place .g3a.tns files in /documents/casio/ and reopen!");
 }
@@ -386,14 +422,14 @@ return 0;
 static G3aFile file;
 static Emu emu;
 if (!g3a_read(g3a_path, &file)) {
-SDL_Quit();
+lcd_init(SCR_TYPE_INVALID);
 show_msgbox("Error", "Failed to read .g3a file.");
 return 1;
 }
 memset(&emu, 0, sizeof(emu));
 if (!emu_init(&emu, MODEL_CG50)) {
 g3a_close(&file);
-SDL_Quit();
+lcd_init(SCR_TYPE_INVALID);
 show_msgbox("Error", "Out of RAM initializing emulator.");
 return 1;
 }
@@ -404,7 +440,7 @@ display_set_font_style(g_font);
 if (!g3a_map(&emu, &file)) {
 emu_free(&emu);
 g3a_close(&file);
-SDL_Quit();
+lcd_init(SCR_TYPE_INVALID);
 show_msgbox("Error", "Failed to map .g3a into memory.");
 return 1;
 }
@@ -413,13 +449,14 @@ bool down[DOWN_SZ] = {0};
 int frame_skip = 0;
 while (emu.cpu.state == CPU_RUNNING) {
 uint32_t hz = sh7305_iphi_hz(&emu.hw);
-emu_run(&emu, ((uint64_t)hz / 4000) * SLICE_MS);
+/* Run full 16ms slice (hz / 1000 instead of hz / 4000) */
+emu_run(&emu, ((uint64_t)hz / 1000) * SLICE_MS);
 if (!platform_poll(down)) break;
 emu_update_keys(&emu, down);
-if ((frame_skip & 1) == 0) {
+if (++frame_skip >= FRAME_SKIP) {
+frame_skip = 0;
 emu_present(&emu);
 }
-frame_skip++;
 }
 int final_state = emu.cpu.state;
 char err_msg[ERR_MSG_SZ] = {0};
@@ -428,7 +465,7 @@ snprintf(err_msg, sizeof(err_msg), "CPU Error: %s\nPC: %08lX", emu.cpu.error, (u
 }
 emu_free(&emu);
 g3a_close(&file);
-SDL_Quit();
+lcd_init(SCR_TYPE_INVALID);
 if (final_state == CPU_ERROR) {
 show_msgbox("Add-in Stopped", err_msg);
 }
