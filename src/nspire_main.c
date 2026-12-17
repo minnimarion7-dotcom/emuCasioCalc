@@ -15,21 +15,22 @@
 #include "keys.h"
 #include "platform.h"
 
-#define SLICE_MS 16
-#define FRAME_SKIP 3
-#define MAX_GAMES 64
-#define DOWN_SZ 256
-#define PATH_SZ 256
-#define NAME_SZ 64
-#define DIR_CNT 3
-#define G3A_PATH_SZ 512
-#define ERR_MSG_SZ 256
-#define FONT_CHARS 95
-#define FONT_ROWS 8
-#define ZERO_IDX 0
-#define ONE_IDX 1
+#define SLICE_MS      20
+#define FRAME_SKIP    3
+#define POLL_DIV      2
+#define MAX_GAMES     64
+#define DOWN_SZ       256
+#define PATH_SZ       256
+#define NAME_SZ       64
+#define DIR_CNT       3
+#define G3A_PATH_SZ   512
+#define ERR_MSG_SZ    256
+#define FONT_CHARS    95
+#define FONT_ROWS     8
+#define ZERO_IDX      0
+#define ONE_IDX       1
 
-/* Direct RGB565 VRAM buffer for fast lcd_blit() without SDL overhead */
+/* 32-byte aligned RGB565 VRAM buffer for DMA lcd_blit() */
 static uint16_t vram[320 * 240] __attribute__((aligned(32)));
 
 static int g_lang = LANG_EN;
@@ -41,8 +42,73 @@ static uint32_t g_last_hash = 0;
 static uint32_t g_fps_frames = 0;
 static uint32_t g_fps_last_ms = 0;
 static int g_current_fps = 0;
-static char g_fps_str[16] = "FPS:--";
+static char g_fps_str[20] = "FPS:--";
+static int g_fps_len = 6;
 static bool g_fps_dirty = true;
+
+/* Cached key index map (eliminates 46 string lookups per frame) */
+typedef struct {
+    const t_key *nspire_key;
+    const char *casio_name;
+    int16_t casio_idx;
+} KeyBind;
+
+static KeyBind g_keybinds[] = {
+    { &KEY_NSPIRE_ENTER,      "EXE",    -1 },
+    { &KEY_NSPIRE_CLICK,      "EXE",    -1 },
+    { &KEY_NSPIRE_ESC,        "EXIT",   -1 },
+    { &KEY_NSPIRE_SCRATCHPAD, "MENU",   -1 },
+    { &KEY_NSPIRE_SHIFT,      "SHIFT",  -1 },
+    { &KEY_NSPIRE_CTRL,       "ALPHA",  -1 },
+    { &KEY_NSPIRE_VAR,        "VARS",   -1 },
+    { &KEY_NSPIRE_DOC,        "OPTN",   -1 },
+    { &KEY_NSPIRE_DEL,        "DEL",    -1 },
+    { &KEY_NSPIRE_TAB,        "AC",     -1 },
+    { &KEY_NSPIRE_UP,         "UP",     -1 },
+    { &KEY_NSPIRE_DOWN,       "DOWN",   -1 },
+    { &KEY_NSPIRE_LEFT,       "LEFT",   -1 },
+    { &KEY_NSPIRE_RIGHT,      "RIGHT",  -1 },
+    { &KEY_NSPIRE_A,          "F1",     -1 },
+    { &KEY_NSPIRE_B,          "F2",     -1 },
+    { &KEY_NSPIRE_C,          "F3",     -1 },
+    { &KEY_NSPIRE_D,          "F4",     -1 },
+    { &KEY_NSPIRE_E,          "F5",     -1 },
+    { &KEY_NSPIRE_F,          "F6",     -1 },
+    { &KEY_NSPIRE_0,          "0",      -1 },
+    { &KEY_NSPIRE_1,          "1",      -1 },
+    { &KEY_NSPIRE_2,          "2",      -1 },
+    { &KEY_NSPIRE_3,          "3",      -1 },
+    { &KEY_NSPIRE_4,          "4",      -1 },
+    { &KEY_NSPIRE_5,          "5",      -1 },
+    { &KEY_NSPIRE_6,          "6",      -1 },
+    { &KEY_NSPIRE_7,          "7",      -1 },
+    { &KEY_NSPIRE_8,          "8",      -1 },
+    { &KEY_NSPIRE_9,          "9",      -1 },
+    { &KEY_NSPIRE_PERIOD,     "DP",     -1 },
+    { &KEY_NSPIRE_NEGATIVE,   "NEG",    -1 },
+    { &KEY_NSPIRE_G,          "PLUS",   -1 },
+    { &KEY_NSPIRE_H,          "MINUS",  -1 },
+    { &KEY_NSPIRE_I,          "MULT",   -1 },
+    { &KEY_NSPIRE_J,          "DIV",    -1 },
+    { &KEY_NSPIRE_K,          "LPAR",   -1 },
+    { &KEY_NSPIRE_L,          "RPAR",   -1 },
+    { &KEY_NSPIRE_M,          "COMMA",  -1 },
+    { &KEY_NSPIRE_N,          "SQUARE", -1 },
+    { &KEY_NSPIRE_O,          "POWER",  -1 },
+    { &KEY_NSPIRE_P,          "LOG",    -1 },
+    { &KEY_NSPIRE_Q,          "LN",     -1 },
+    { &KEY_NSPIRE_R,          "SIN",    -1 },
+    { &KEY_NSPIRE_S,          "COS",    -1 },
+    { &KEY_NSPIRE_T,          "TAN",    -1 },
+};
+#define KEYBIND_COUNT ((int)(sizeof(g_keybinds) / sizeof(g_keybinds[0])))
+
+static void init_keybinds(void) {
+    for (int i = 0; i < KEYBIND_COUNT; i++) {
+        int idx = key_find(g_keybinds[i].casio_name);
+        g_keybinds[i].casio_idx = (idx >= 0 && idx < DOWN_SZ) ? (int16_t)idx : -1;
+    }
+}
 
 static const uint8_t FONT8X8[FONT_CHARS][FONT_ROWS] = {
     {0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00},{0x18,0x3C,0x3C,0x18,0x18,0x00,0x18,0x00},
@@ -101,7 +167,7 @@ uint64_t platform_ticks_ms(void) {
     static uint64_t total_ticks = 0;
     volatile uint32_t *timer_val = (volatile uint32_t *)0x900D000C;
     uint32_t now = *timer_val;
-    uint32_t delta = (now >= last_raw) ? (now - last_raw) : (0xFFFFFFFFU - last_raw + now + 1U);
+    uint32_t delta = now - last_raw;
     last_raw = now;
     total_ticks += delta;
     return (total_ticks * 1000ULL) >> 15;
@@ -118,186 +184,174 @@ const uint8_t *platform_glyph(char c) {
 }
 
 static void draw_str(int x, int y, const char *s, uint16_t fg) {
-    for (; *s && x < 312; s++, x += 8) {
+    for (; *s && x <= 312; s++, x += 8) {
         const uint8_t *g = platform_glyph(*s);
         for (int row = 0; row < 8 && y + row < 240; row++) {
             uint8_t bits = g[row];
+            if (!bits) continue;
             uint16_t *dst_row = &vram[(y + row) * 320 + x];
-            for (int col = 0; col < 8; col++) {
-                if (bits & (1 << col))
-                    dst_row[col] = fg;
-            }
+            if (bits & 0x01) dst_row[0] = fg;
+            if (bits & 0x02) dst_row[1] = fg;
+            if (bits & 0x04) dst_row[2] = fg;
+            if (bits & 0x08) dst_row[3] = fg;
+            if (bits & 0x10) dst_row[4] = fg;
+            if (bits & 0x20) dst_row[5] = fg;
+            if (bits & 0x40) dst_row[6] = fg;
+            if (bits & 0x80) dst_row[7] = fg;
         }
     }
 }
 
 static void fill_rect(int x, int y, int w, int h, uint16_t color) {
-    for (int r = y; r < y + h && r < 240; r++) {
-        uint16_t *dst_row = &vram[r * 320 + x];
-        for (int c = 0; c < w && (x + c) < 320; c++) {
-            dst_row[c] = color;
-        }
-    }
-}
+    int x2 = (x + w > 320) ? 320 : x + w;
+    int y2 = (y + h > 240) ? 240 : y + h;
+    uint32_t c32 = ((uint32_t)color << 16) | color;
 
+    for (int r = y; r < y2; r++) {
+        uint16_t *dst = &vram[r * 320 + x];
+        int count = x2 - x;
+        if (((uintptr_t)dst & 3) && count > 0) {
+            *dst++ = color;
+            count--;
+        }
+        uint32_t *dst32 = (uint32_t *)dst;
+        while (count >= 4) {
+            dst32[0] = c32;
+dst32[1] = c32;
+dst32 += 2;
+count -= 4;
+}
+dst = (uint16_t *)dst32;
+while (count-- > 0) {
+*dst++ = color;
+}
+}
+}
+static inline void draw_fps_overlay(void) {
+int badge_w = g_fps_len * 8 + 8;
+fill_rect(1, 1, badge_w, 13, 0xFFFF);        /* 1px white border /
+fill_rect(2, 2, badge_w - 2, 11, 0x0000);    / dark interior /
+draw_str(6, 4, g_fps_str, 0x07E0);           / bright green text */
+}
 static inline void present_vram(void) {
-    lcd_blit(vram, SCR_320x240_565);
+lcd_blit(vram, SCR_320x240_565);
 }
-
 static bool show_pause_menu(void) {
-    while (isKeyPressed(KEY_NSPIRE_MENU)) msleep(15);
-
-    int sel = 0;
-    for (;;) {
-        if (isKeyPressed(KEY_NSPIRE_UP) && sel > 0) {
-            sel = 0;
-            msleep(140);
-        }
-        if (isKeyPressed(KEY_NSPIRE_DOWN) && sel < 1) {
-            sel = 1;
-            msleep(140);
-        }
-        if (isKeyPressed(KEY_NSPIRE_ESC) || isKeyPressed(KEY_NSPIRE_MENU)) {
-            while (isKeyPressed(KEY_NSPIRE_ESC) || isKeyPressed(KEY_NSPIRE_MENU)) msleep(15);
-            g_last_hash = 0;
-            g_fps_dirty = true;
-            return false;
-        }
-        if (isKeyPressed(KEY_NSPIRE_ENTER) || isKeyPressed(KEY_NSPIRE_CLICK)) {
-            while (isKeyPressed(KEY_NSPIRE_ENTER) || isKeyPressed(KEY_NSPIRE_CLICK)) msleep(15);
-            g_last_hash = 0;
-            g_fps_dirty = true;
-            return sel == 1;
-        }
-
-        fill_rect(58, 68, 204, 104, 0xFFFF);
-        fill_rect(60, 70, 200, 100, 0x1082);
-        fill_rect(60, 70, 200, 22, 0x2A69);
-        draw_str(108, 77, "GAME PAUSED", 0xFFFF);
-
-        if (sel == 0) {
-            fill_rect(72, 102, 176, 18, 0x04BF);
-            draw_str(116, 107, "Resume", 0xFFFF);
-            draw_str(92, 131, "Exit Emulator", 0xDEFB);
-        } else {
-            draw_str(116, 107, "Resume", 0xDEFB);
-            fill_rect(72, 126, 176, 18, 0xC800);
-            draw_str(92, 131, "Exit Emulator", 0xFFFF);
-        }
-        draw_str(74, 154, "Up/Dn: Move  Enter: OK", 0xBDF7);
-
-        present_vram();
-        msleep(20);
-    }
+while (isKeyPressed(KEY_NSPIRE_MENU)) msleep(15);
+int sel = 0;
+for (;;) {
+if (isKeyPressed(KEY_NSPIRE_UP) && sel > 0) {
+sel = 0;
+msleep(140);
 }
-
+if (isKeyPressed(KEY_NSPIRE_DOWN) && sel < 1) {
+sel = 1;
+msleep(140);
+}
+if (isKeyPressed(KEY_NSPIRE_ESC) || isKeyPressed(KEY_NSPIRE_MENU)) {
+while (isKeyPressed(KEY_NSPIRE_ESC) || isKeyPressed(KEY_NSPIRE_MENU)) msleep(15);
+g_last_hash = 0;
+g_fps_dirty = true;
+return false;
+}
+if (isKeyPressed(KEY_NSPIRE_ENTER) || isKeyPressed(KEY_NSPIRE_CLICK)) {
+while (isKeyPressed(KEY_NSPIRE_ENTER) || isKeyPressed(KEY_NSPIRE_CLICK)) msleep(15);
+g_last_hash = 0;
+g_fps_dirty = true;
+return sel == 1;
+}
+fill_rect(58, 68, 204, 104, 0xFFFF);
+fill_rect(60, 70, 200, 100, 0x1082);
+fill_rect(60, 70, 200, 22, 0x2A69);
+draw_str(108, 77, "GAME PAUSED", 0xFFFF);
+if (sel == 0) {
+fill_rect(72, 102, 176, 18, 0x04BF);
+draw_str(116, 107, "Resume", 0xFFFF);
+draw_str(92, 131, "Exit Emulator", 0xDEFB);
+} else {
+draw_str(116, 107, "Resume", 0xDEFB);
+fill_rect(72, 126, 176, 18, 0xC800);
+draw_str(92, 131, "Exit Emulator", 0xFFFF);
+}
+draw_str(74, 154, "Up/Dn: Move  Enter: OK", 0xBDF7);
+present_vram();
+msleep(20);
+}
+}
 void platform_present(const uint16_t *fb, int w, int h) {
-    if (!fb) return;
-
-    /* Update live FPS counter every 500ms */
-    g_fps_frames++;
-    uint32_t now_ms = (uint32_t)platform_ticks_ms();
-    if (g_fps_last_ms == 0) {
-        g_fps_last_ms = now_ms;
-    } else if (now_ms - g_fps_last_ms >= 500) {
-        g_current_fps = (int)((g_fps_frames * 1000U) / (now_ms - g_fps_last_ms));
-        snprintf(g_fps_str, sizeof(g_fps_str), "FPS:%d", g_current_fps);
-        g_fps_frames = 0;
-        g_fps_last_ms = now_ms;
-        g_fps_dirty = true;
-    }
-
-    /* Fast XOR-shift hash (avoids slow ARM9 32-bit multiply per sample) */
-    uint32_t hash = 0x811C9DC5u;
-    const uint32_t *fb32 = (const uint32_t *)fb;
-    int words = (w * h) >> 1;
-    for (int i = 0; i < words; i += 64) {
-        hash = ((hash << 5) | (hash >> 27)) ^ fb32[i];
-    }
-
-    /* Skip full screen redraw if frame didn't change and FPS text didn't update */
-    if (hash == g_last_hash && !g_fps_dirty) return;
-    g_last_hash = hash;
-    g_fps_dirty = false;
-
-    static int sx[320], sy[240], last_w = 0, last_h = 0;
-    if (w != last_w || h != last_h) {
-        for (int x = 0; x < 320; x++) sx[x] = (x * w) / 320;
-        for (int y = 0; y < 240; y++) sy[y] = (y * h) / 240;
-        last_w = w;
-        last_h = h;
-    }
-
-    for (int y = 0; y < 240; y++) {
-        const uint16_t *src_row = fb + sy[y] * w;
-        uint16_t *dst_row = vram + y * 320;
-        for (int x = 0; x < 320; x += 4) {
-            dst_row[x]     = src_row[sx[x]];
-dst_row[x + 1] = src_row[sx[x + 1]];
-dst_row[x + 2] = src_row[sx[x + 2]];
-dst_row[x + 3] = src_row[sx[x + 3]];
+if (!fb) return;
+/* Update live FPS counter every 500ms */
+g_fps_frames++;
+uint32_t now_ms = (uint32_t)platform_ticks_ms();
+if (g_fps_last_ms == 0) {
+g_fps_last_ms = now_ms;
+} else if (now_ms - g_fps_last_ms >= 500) {
+g_current_fps = (int)((g_fps_frames * 1000U) / (now_ms - g_fps_last_ms));
+g_fps_len = snprintf(g_fps_str, sizeof(g_fps_str), "FPS:%d", g_current_fps);
+g_fps_frames = 0;
+g_fps_last_ms = now_ms;
+g_fps_dirty = true;
 }
+/* Fast sparse XOR-rotate hash */
+uint32_t hash = 0x811C9DC5u;
+const uint32_t *fb32 = (const uint32_t *)fb;
+int words = (w * h) >> 1;
+for (int i = 0; i < words; i += 128) {
+hash = ((hash << 5) | (hash >> 27)) ^ fb32[i];
 }
-/* Draw dark badge + green FPS readout in top-left corner */
-int badge_w = (int)strlen(g_fps_str) * 8 + 6;
-fill_rect(2, 2, badge_w, 12, 0x0000);
-draw_str(5, 4, g_fps_str, 0x07E0);
+/* Even if game screen didn't change, redraw FPS overlay when FPS ticks */
+if (hash == g_last_hash) {
+if (g_fps_dirty) {
+g_fps_dirty = false;
+draw_fps_overlay();
 present_vram();
 }
-static void set_key_name(bool *down, const char *name) {
-int idx = key_find(name);
-if (idx >= 0 && idx < DOWN_SZ) down[idx] = true;
+return;
+}
+g_last_hash = hash;
+g_fps_dirty = false;
+/* Fast 1:1 32-bit memcpy path for native Casio 384x216 framebuffer /
+if (w == 384 && h == 216) {
+memset(vram, 0, 320 * 12 * sizeof(uint16_t));
+memset(vram + 320 * 228, 0, 320 * 12 * sizeof(uint16_t));
+for (int y = 0; y < 216; y++) {
+memcpy(vram + (y + 12) * 320, fb + y * 384 + 32, 320 * sizeof(uint16_t));
+}
+} else {
+/ Nearest-neighbor LUT scaler with 32-bit packed writes */
+static uint16_t sx[320], sy[240];
+static int last_w = 0, last_h = 0;
+if (w != last_w || h != last_h) {
+for (int x = 0; x < 320; x++) sx[x] = (uint16_t)((x * w) / 320);
+for (int y = 0; y < 240; y++) sy[y] = (uint16_t)((y * h) / 240);
+last_w = w;
+last_h = h;
+}
+for (int y = 0; y < 240; y++) {
+const uint16_t *src_row = fb + sy[y] * w;
+uint32_t *dst32 = (uint32_t *)(vram + y * 320);
+const uint16_t *px = sx;
+for (int x = 0; x < 160; x += 2) {
+dst32[x]     = (uint32_t)src_row[px[0]] | ((uint32_t)src_row[px[1]] << 16);
+dst32[x + 1] = (uint32_t)src_row[px[2]] | ((uint32_t)src_row[px[3]] << 16);
+px += 4;
+}
+}
+}
+draw_fps_overlay();
+present_vram();
 }
 bool platform_poll(bool *down) {
 memset(down, 0, DOWN_SZ);
 if (isKeyPressed(KEY_NSPIRE_MENU)) {
 if (show_pause_menu()) return false;
 }
-if (isKeyPressed(KEY_NSPIRE_ENTER) || isKeyPressed(KEY_NSPIRE_CLICK)) set_key_name(down, "EXE");
-if (isKeyPressed(KEY_NSPIRE_ESC)) set_key_name(down, "EXIT");
-if (isKeyPressed(KEY_NSPIRE_SCRATCHPAD)) set_key_name(down, "MENU");
-if (isKeyPressed(KEY_NSPIRE_SHIFT)) set_key_name(down, "SHIFT");
-if (isKeyPressed(KEY_NSPIRE_CTRL)) set_key_name(down, "ALPHA");
-if (isKeyPressed(KEY_NSPIRE_VAR)) set_key_name(down, "VARS");
-if (isKeyPressed(KEY_NSPIRE_DOC)) set_key_name(down, "OPTN");
-if (isKeyPressed(KEY_NSPIRE_DEL)) set_key_name(down, "DEL");
-if (isKeyPressed(KEY_NSPIRE_TAB)) set_key_name(down, "AC");
-if (isKeyPressed(KEY_NSPIRE_UP)) set_key_name(down, "UP");
-if (isKeyPressed(KEY_NSPIRE_DOWN)) set_key_name(down, "DOWN");
-if (isKeyPressed(KEY_NSPIRE_LEFT)) set_key_name(down, "LEFT");
-if (isKeyPressed(KEY_NSPIRE_RIGHT)) set_key_name(down, "RIGHT");
-if (isKeyPressed(KEY_NSPIRE_A)) set_key_name(down, "F1");
-if (isKeyPressed(KEY_NSPIRE_B)) set_key_name(down, "F2");
-if (isKeyPressed(KEY_NSPIRE_C)) set_key_name(down, "F3");
-if (isKeyPressed(KEY_NSPIRE_D)) set_key_name(down, "F4");
-if (isKeyPressed(KEY_NSPIRE_E)) set_key_name(down, "F5");
-if (isKeyPressed(KEY_NSPIRE_F)) set_key_name(down, "F6");
-if (isKeyPressed(KEY_NSPIRE_0)) set_key_name(down, "0");
-if (isKeyPressed(KEY_NSPIRE_1)) set_key_name(down, "1");
-if (isKeyPressed(KEY_NSPIRE_2)) set_key_name(down, "2");
-if (isKeyPressed(KEY_NSPIRE_3)) set_key_name(down, "3");
-if (isKeyPressed(KEY_NSPIRE_4)) set_key_name(down, "4");
-if (isKeyPressed(KEY_NSPIRE_5)) set_key_name(down, "5");
-if (isKeyPressed(KEY_NSPIRE_6)) set_key_name(down, "6");
-if (isKeyPressed(KEY_NSPIRE_7)) set_key_name(down, "7");
-if (isKeyPressed(KEY_NSPIRE_8)) set_key_name(down, "8");
-if (isKeyPressed(KEY_NSPIRE_9)) set_key_name(down, "9");
-if (isKeyPressed(KEY_NSPIRE_PERIOD)) set_key_name(down, "DP");
-if (isKeyPressed(KEY_NSPIRE_NEGATIVE)) set_key_name(down, "NEG");
-if (isKeyPressed(KEY_NSPIRE_G)) set_key_name(down, "PLUS");
-if (isKeyPressed(KEY_NSPIRE_H)) set_key_name(down, "MINUS");
-if (isKeyPressed(KEY_NSPIRE_I)) set_key_name(down, "MULT");
-if (isKeyPressed(KEY_NSPIRE_J)) set_key_name(down, "DIV");
-if (isKeyPressed(KEY_NSPIRE_K)) set_key_name(down, "LPAR");
-if (isKeyPressed(KEY_NSPIRE_L)) set_key_name(down, "RPAR");
-if (isKeyPressed(KEY_NSPIRE_M)) set_key_name(down, "COMMA");
-if (isKeyPressed(KEY_NSPIRE_N)) set_key_name(down, "SQUARE");
-if (isKeyPressed(KEY_NSPIRE_O)) set_key_name(down, "POWER");
-if (isKeyPressed(KEY_NSPIRE_P)) set_key_name(down, "LOG");
-if (isKeyPressed(KEY_NSPIRE_Q)) set_key_name(down, "LN");
-if (isKeyPressed(KEY_NSPIRE_R)) set_key_name(down, "SIN");
-if (isKeyPressed(KEY_NSPIRE_S)) set_key_name(down, "COS");
-if (isKeyPressed(KEY_NSPIRE_T)) set_key_name(down, "TAN");
+for (int i = 0; i < KEYBIND_COUNT; i++) {
+int16_t idx = g_keybinds[i].casio_idx;
+if (idx >= 0 && isKeyPressed(*g_keybinds[i].nspire_key)) {
+down[idx] = true;
+}
+}
 return true;
 }
 int platform_wait_key_timeout(uint32_t ms) {
@@ -406,6 +460,7 @@ msleep(20);
 }
 int main(int argc, char **argv) {
 lcd_init(SCR_320x240_565);
+init_keybinds();
 mkdir("/documents/casio", 0755);
 mkdir("/documents/casio/storage", 0755);
 char g3a_path[G3A_PATH_SZ] = {0};
@@ -447,12 +502,15 @@ return 1;
 emu_start(&emu);
 bool down[DOWN_SZ] = {0};
 int frame_skip = 0;
+int poll_div = 0;
 while (emu.cpu.state == CPU_RUNNING) {
 uint32_t hz = sh7305_iphi_hz(&emu.hw);
-/* Run full 16ms slice (hz / 1000 instead of hz / 4000) */
 emu_run(&emu, ((uint64_t)hz / 1000) * SLICE_MS);
+if (++poll_div >= POLL_DIV) {
+poll_div = 0;
 if (!platform_poll(down)) break;
 emu_update_keys(&emu, down);
+}
 if (++frame_skip >= FRAME_SKIP) {
 frame_skip = 0;
 emu_present(&emu);
