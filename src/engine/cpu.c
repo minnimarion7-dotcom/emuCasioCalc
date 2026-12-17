@@ -340,7 +340,6 @@ static void op_0(Cpu *cpu, uint16_t op, uint32_t pc)
         }
         if (op == 0x00AB) return;
         break;
-Use code with caution.
 case 0xC: RN = sext8(mem_read8(mem, R0 + RM)); return;
 case 0xD: RN = sext16(mem_read16(mem, R0 + RM)); return;
 case 0xE: RN = mem_read32(mem, R0 + RM); return;
