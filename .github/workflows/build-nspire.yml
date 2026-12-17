@@ -15,16 +15,14 @@ jobs:
       - name: Install ARM GCC & Ndless dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential git gcc-arm-none-eabi libnewlib-arm-none-eabi libstdc++-arm-none-eabi-newlib zlib1g-dev libboost-program-options-dev python3-dev
+          sudo apt-get install -y --no-install-recommends build-essential git gcc-arm-none-eabi libnewlib-arm-none-eabi libstdc++-arm-none-eabi-newlib zlib1g-dev libboost-program-options-dev python3-dev
 
       - name: Fetch Ndless
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euxo pipefail
-          gh repo clone ndless-nspire/Ndless /tmp/Ndless -- --recursive
-          git -C /tmp/Ndless checkout "$NDLESS_REF"
-          git -C /tmp/Ndless submodule update --init --recursive
+          gh repo clone ndless-nspire/Ndless /tmp/Ndless -- --depth 1 --branch "$NDLESS_REF" --recursive --shallow-submodules
           echo "Ndless commit: $(git -C /tmp/Ndless rev-parse HEAD)"
 
       - name: Build Ndless SDK tools
@@ -43,10 +41,11 @@ jobs:
           grep -n ASSERT system/ldscript || true
           sed -i '11d;/ASSERT/d' system/ldscript
 
-          make -C libsyscalls
-          make -C libndls
-          make -C tools/genzehn
-          make -C thirdparty/nspire-io lib
+          JOBS="$(nproc)"
+          make -j"$JOBS" -C libsyscalls
+          make -j"$JOBS" -C libndls
+          make -j"$JOBS" -C tools/genzehn
+          make -j"$JOBS" -C thirdparty/nspire-io lib
           cp thirdparty/nspire-io/lib/libnspireio.a lib/
 
       - name: Compile cg_emu.tns
@@ -58,15 +57,14 @@ jobs:
           sed -i 's/#define ROM_SIZE      0x02000000u/#define ROM_SIZE      0x00800000u/; s/#define ADDIN_PHYS    0x01000000u/#define ADDIN_PHYS    0x00400000u/; s/#define PAGE_SHIFT    12/#define PAGE_SHIFT    14/' src/engine/mem.h
           sed -i 's/58982400/14745600/g' src/engine/sh7305.c src/engine/os/syscalls_time.c
 
-          mkdir -p /tmp/sdl_shim/SDL
+          mkdir -p /tmp/sdl_shim/SDL build
           printf '#pragma once\n#include <libndls.h>\n#include <stdint.h>\n#include <stdlib.h>\n#define SDL_INIT_VIDEO 1\n#define SDL_SWSURFACE 0\n#define SDL_MUSTLOCK(s) 0\n#define SDL_LockSurface(s) ((void)0)\n#define SDL_UnlockSurface(s) ((void)0)\ntypedef struct { void *pixels; } SDL_Surface;\nSDL_Surface _s_surf __attribute__((weak));\nuint32_t _s_ticks __attribute__((weak));\nstatic inline int SDL_Init(uint32_t f) { (void)f; lcd_init(SCR_320x240_565); return 0; }\nstatic inline SDL_Surface *SDL_SetVideoMode(int w, int h, int b, uint32_t f) { size_t n = (size_t)w * (size_t)h; (void)b; (void)f; if (n < 320 * 240) n = 320 * 240; free(_s_surf.pixels); _s_surf.pixels = calloc(n, 2); return _s_surf.pixels ? &_s_surf : NULL; }\nstatic inline void SDL_Flip(SDL_Surface *s) { if (s && s->pixels) lcd_blit(s->pixels, SCR_320x240_565); }\nstatic inline void SDL_Quit(void) { free(_s_surf.pixels); _s_surf.pixels = NULL; lcd_init(SCR_TYPE_INVALID); }\nstatic inline void SDL_Delay(uint32_t ms) { msleep(ms); _s_ticks += ms; }\nstatic inline uint32_t SDL_GetTicks(void) { _s_ticks += 5; return _s_ticks; }\n' > /tmp/sdl_shim/SDL/SDL.h
 
           printf 'void _fini(void) {}\n' > /tmp/ndless_glue.c
 
           CFLAGS=(
-            -O3 -mcpu=arm926ej-s -flto -funroll-loops
-            -fomit-frame-pointer -fno-math-errno -fno-stack-protector
-            -ffunction-sections -fdata-sections -DNDEBUG
+            -O3 -mcpu=arm926ej-s -funroll-loops
+            -fomit-frame-pointer -fno-math-errno -DNDEBUG
             -Wall -Wextra -Wno-format -Wno-format-truncation -std=gnu11
             -include "$SDK_DIR/include/keys.h"
             -I/tmp/sdl_shim -Isrc/engine -Isrc/engine/os -Isrc/views -Isrc/utils
@@ -86,20 +84,20 @@ jobs:
             src/engine/os/casio_font.c
           )
 
-          mkdir -p build
           OBJS=()
           for src in "${SRCS[@]}"; do
             obj="build/${src//\//_}.o"
-            nspire-gcc "${CFLAGS[@]}" -c "$src" -o "$obj"
+            nspire-gcc "${CFLAGS[@]}" -c "$src" -o "$obj" &
             OBJS+=("$obj")
           done
+          wait
 
-          nspire-gcc -O3 -mcpu=arm926ej-s -flto "${OBJS[@]}" -o cg_emu.elf -L"$SDK_DIR/lib" \
-            -Wl,--emit-relocs -Wl,--gc-sections -Wl,--start-group -lndls -lsyscalls -lstdc++ -l:libc.a -lnosys -lm -Wl,--end-group
+          nspire-gcc "${OBJS[@]}" -o cg_emu.elf -L"$SDK_DIR/lib" \
+            -Wl,--emit-relocs -Wl,--start-group -lndls -lsyscalls -lstdc++ -l:libc.a -lnosys -lm -Wl,--end-group
 
           genzehn --input cg_emu.elf --output cg_emu.tns.zehn --name "cg_emu" --uses-lcd-blit true
           make-prg cg_emu.tns.zehn cg_emu.tns
-          ls -l cg_emu.tns
+          ls -lh cg_emu.tns
 
       - name: Upload cg_emu.tns
         uses: actions/upload-artifact@v4
